@@ -639,3 +639,15 @@
   <regex type="pcre2">\scorrelation_id=(\S+)</regex>
   <order>erp.correlation_id</order>
 </decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:filename|file)="([^"]*)"</regex>
+  <order>erp.filename</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:filename|file)=([^"\s]\S*)</regex>
+  <order>erp.filename</order>
+</decoder>

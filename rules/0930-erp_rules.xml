@@ -1,7 +1,7 @@
 <!--
   -  AlRasedah ERP Detection Rules (Wazuh 4.x)
   -  Companion rules for decoders/0930-erp_decoders.xml and integrations/erp_collector/
-  -  ID range: 119200-119299
+  -  ID range: 119200-119349
   -  Deploy: /var/ossec/etc/rules/0930-erp_rules.xml  wazuh:wazuh  660
   -
   -  Covers:
@@ -510,7 +510,7 @@
     <mitre>
       <id>T1565.001</id>
     </mitre>
-    <group>erp_financial,pci_dss_10.2.2,gdpr_IV_32.2,nist_800_53_SI.7,</group>
+    <group>erp_financial,erp_bank_modified,pci_dss_10.2.2,gdpr_IV_32.2,nist_800_53_SI.7,</group>
   </rule>
 
   <!-- 119251: Posted invoice, payment, or journal entry deleted or force-modified -->
@@ -752,7 +752,7 @@
 
   <!-- 119285-119287: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
   <rule id="119285" level="9">
-    <if_group>web</if_group>
+    <if_group>accesslog</if_group>
     <url type="pcre2">(?i)^(?:/web/export/|/api/method/frappe\.desk\.reportview\.export_query|/api/method/frappe\.core\.doctype\.data_export)</url>
     <description>ERP web/proxy bulk export endpoint accessed ($(url)) from $(srcip)</description>
     <mitre>
@@ -762,7 +762,7 @@
   </rule>
 
   <rule id="119286" level="10">
-    <if_group>web</if_group>
+    <if_group>accesslog</if_group>
     <url type="pcre2">(?i)^(?:/web/database/(?:manager|selector|backup|drop|create|restore|duplicate)|/xmlrpc/(?:2/)?db|/api/method/frappe\.utils\.backups)</url>
     <description>ERP web/proxy sensitive database/admin endpoint accessed ($(url)) from $(srcip)</description>
     <mitre>
@@ -772,7 +772,7 @@
   </rule>
 
   <rule id="119287" level="5">
-    <if_group>web</if_group>
+    <if_group>accesslog</if_group>
     <url type="pcre2">(?i)^(?:/api/(?:method/frappe\.|method/erpnext\.|resource/)|/web/dataset/)</url>
     <id>^403$</id>
     <description>ERP web/proxy HTTP 403 Forbidden on $(url) from $(srcip)</description>
@@ -780,6 +780,259 @@
       <id>T1087</id>
     </mitre>
     <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <!-- =======================================================================
+       7. Financial Fraud, SoD Violations & ZATCA / Tax Integrity (119290-119296)
+       ======================================================================= -->
+
+  <!-- 119290: ZATCA Phase-2 e-invoicing, cryptographic stamp, or VAT/tax config tampering -->
+  <rule id="119290" level="13">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:zatca_cert_modified|zatca_config_changed|tax_config_modified|vat_rate_changed|einvoice_tampered)$</field>
+    <description>CRITICAL: ERP tax / ZATCA e-invoicing configuration tampered ($(erp.action) on $(erp.entity) $(erp.record_id)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+    <group>erp_financial,erp_compliance,pci_dss_10.2.7,gdpr_IV_32.2,nist_800_53_SI.7,</group>
+  </rule>
+
+  <!-- 119291: Segregation of Duties (SoD) / Maker-Checker self-approval bypass -->
+  <rule id="119291" level="13">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:sod_violation|self_approval|approval_bypass|workflow_override)$</field>
+    <description>CRITICAL: ERP Segregation of Duties / maker-checker bypass ($(erp.action) on $(erp.entity) $(erp.record_id), amount $(erp.amount) $(erp.currency)) by $(erp.user)</description>
+    <mitre>
+      <id>T1565.001</id>
+      <id>T1078</id>
+    </mitre>
+    <group>erp_financial,erp_sod,pci_dss_7.1,nist_800_53_AC.5,</group>
+  </rule>
+
+  <!-- 119292: New vendor/supplier or employee master record created (baseline for insider fraud chains) -->
+  <rule id="119292" level="6">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:vendor_created|supplier_created|employee_created)$</field>
+    <description>ERP master record created ($(erp.action): $(erp.entity) $(erp.record_id)) by $(erp.user) from $(erp.srcip)</description>
+    <group>erp_financial,erp_master_data,nist_800_53_AU.12,</group>
+  </rule>
+
+  <!-- 119293: Insider / Ghost-Vendor fraud chain: same user creates vendor/employee AND modifies bank/approves payment within 10m -->
+  <rule id="119293" level="13" timeframe="600">
+    <if_sid>119250,119252</if_sid>
+    <if_matched_sid>119292</if_matched_sid>
+    <same_field>erp.user</same_field>
+    <description>CRITICAL: Potential ghost-vendor/employee fraud - $(erp.user) created a master record and executed $(erp.action) on $(erp.record_id) within 10 minutes</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+    <group>erp_financial,erp_bank_modified,erp_sod,pci_dss_10.2.2,nist_800_53_AC.5,</group>
+  </rule>
+
+  <!-- 119294: BEC payout kill chain: payment approved on the SAME vendor/record shortly after IBAN/bank account modification -->
+  <rule id="119294" level="14" timeframe="1800">
+    <if_sid>119252</if_sid>
+    <if_matched_group>erp_bank_modified</if_matched_group>
+    <same_field>erp.record_id</same_field>
+    <description>CRITICAL: BEC payment-fraud kill chain - payment approved ($(erp.amount) $(erp.currency)) for $(erp.record_id) shortly after its bank account / IBAN was modified</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+    <group>erp_financial,erp_fraud,pci_dss_10.2.2,nist_800_53_SI.7,</group>
+  </rule>
+
+  <!-- 119295: Manual credit note, inventory shrinkage write-off, or unauthorized price/discount override -->
+  <rule id="119295" level="9">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:credit_note_created|inventory_writeoff|price_override|discount_override)$</field>
+    <description>ERP financial override ($(erp.action) on $(erp.entity) $(erp.record_id), amount $(erp.amount) $(erp.currency)) by $(erp.user)</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+    <group>erp_financial,pci_dss_10.2.2,nist_800_53_SI.7,</group>
+  </rule>
+
+  <!-- 119296: Closed accounting / fiscal period unlocked or backdated journal entry -->
+  <rule id="119296" level="11">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:closed_period_modified|fiscal_lock_removed|backdated_entry)$</field>
+    <description>HIGH: ERP closed accounting period tampered ($(erp.action) on $(erp.entity) $(erp.record_id)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1565.001</id>
+    </mitre>
+    <group>erp_financial,pci_dss_10.2.2,nist_800_53_SI.7,</group>
+  </rule>
+
+  <!-- =======================================================================
+       8. Account Takeover, Password Spraying & Identity Hijack (119300-119303)
+       ======================================================================= -->
+
+  <!-- 119300: Password spraying - single IP failing auth across multiple DIFFERENT ERP usernames -->
+  <rule id="119300" level="12" frequency="6" timeframe="180">
+    <if_matched_group>erp_auth_failed</if_matched_group>
+    <same_field>erp.srcip</same_field>
+    <different_field>erp.user</different_field>
+    <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
+    <description>ERP password spraying detected: $(erp.srcip) failed authentication across multiple distinct ERP accounts</description>
+    <mitre>
+      <id>T1110.003</id>
+    </mitre>
+    <group>authentication_failures,brute_force,erp_brute_force,pci_dss_10.2.4,pci_dss_11.4,nist_800_53_AC.7,</group>
+  </rule>
+
+  <!-- 119301: Concurrent / impossible login - same ERP user authenticated from two different IPs within 2m -->
+  <rule id="119301" level="11" timeframe="120">
+    <if_sid>119211,119222,119223</if_sid>
+    <if_matched_group>erp_auth_success</if_matched_group>
+    <same_field>erp.user</same_field>
+    <different_field>erp.srcip</different_field>
+    <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
+    <description>ERP concurrent multi-IP login for $(erp.user) from $(erp.srcip) - possible credential sharing or session hijack</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1550.004</id>
+    </mitre>
+    <group>authentication_success,erp_ato,pci_dss_10.2.5,nist_800_53_AC.7,</group>
+  </rule>
+
+  <!-- 119302: User impersonation / "Login As" / sudo session -->
+  <rule id="119302" level="10">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:user_impersonated|sudo_login|impersonate_user)$</field>
+    <description>ERP user impersonation: $(erp.user) impersonated $(erp.target_user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1134</id>
+    </mitre>
+    <group>erp_iam,pci_dss_10.2.2,nist_800_53_AC.6,</group>
+  </rule>
+
+  <!-- 119303: SSO / SAML / OAuth / LDAP Identity Provider configuration modified -->
+  <rule id="119303" level="13">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:sso_config_modified|oauth_provider_modified|ldap_config_modified|saml_config_modified)$</field>
+    <description>CRITICAL: ERP identity provider / SSO configuration modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1556</id>
+      <id>T1098</id>
+    </mitre>
+    <group>erp_iam,pci_dss_10.2.7,gdpr_IV_32.2,nist_800_53_IA.2,</group>
+  </rule>
+
+  <!-- =======================================================================
+       9. Exploitation, Webshell Upload, Exfil Redirect & Persistence (119310-119314)
+       ======================================================================= -->
+
+  <!-- 119310: SQLi, QWeb/Jinja SSTI, JNDI, path traversal, or OS command injection payload in ERP request/log -->
+  <rule id="119310" level="12">
+    <if_sid>119200,119201,119202,119203,119206,119288,119207,119210</if_sid>
+    <field name="erp.url" type="pcre2">(?i)(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__.*__mro__|os\.system\(|subprocess\.|;\s*(?:whoami|id|bash|sh|curl|wget)\b|(?:\x27|%27)(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1)</field>
+    <description>CRITICAL: ERP exploitation payload (SQLi/SSTI/RCE/LFI) detected in $(erp.url) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,erp_web_attack,pci_dss_6.5.1,pci_dss_11.4,nist_800_53_SI.10,</group>
+  </rule>
+
+  <rule id="119314" level="12">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)(?:^/(?:web|api|xmlrpc|jsonrpc)/.*(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__|os\.system|subprocess\.|;\s*(?:whoami|curl|wget)|%27(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1))</url>
+    <description>CRITICAL: ERP web/proxy exploitation payload (SQLi/SSTI/RCE/LFI) in $(url) from $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,erp_web_attack,pci_dss_6.5.1,pci_dss_11.4,nist_800_53_SI.10,</group>
+  </rule>
+
+  <!-- 119311: Suspicious executable or server-side script uploaded as an ERP attachment -->
+  <rule id="119311" level="11">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^file_uploaded$</field>
+    <field name="erp.filename" type="pcre2">(?i)\.(?:php\d?|phtml|jsp|jspx|asp|aspx|py|sh|bash|exe|dll|ps1|bat|cmd|vbs|hta|war|jar)$</field>
+    <description>HIGH: Executable or script file uploaded to ERP ($(erp.filename) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1505.003</id>
+      <id>T1105</id>
+    </mitre>
+    <group>attack,pci_dss_11.4,nist_800_53_SI.3,</group>
+  </rule>
+
+  <!-- 119312: Outbound SMTP mail server, webhook URL, or integration destination modified -->
+  <rule id="119312" level="11">
+    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:smtp_config_modified|integration_modified|webhook_url_changed)$</field>
+    <description>HIGH: ERP outbound integration / SMTP destination modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1567</id>
+      <id>T1098</id>
+    </mitre>
+    <group>erp_exfiltration,pci_dss_10.2.7,nist_800_53_CM.3,</group>
+  </rule>
+
+  <!-- 119313: Bulk export or mass deletion immediately after API key/token creation by same user -->
+  <rule id="119313" level="13" timeframe="300">
+    <if_sid>119254,119255</if_sid>
+    <if_matched_sid>119219</if_matched_sid>
+    <same_field>erp.user</same_field>
+    <description>CRITICAL: ERP $(erp.action) on $(erp.entity) executed by $(erp.user) within 5 minutes of minting an API key/token</description>
+    <mitre>
+      <id>T1098.001</id>
+      <id>T1530</id>
+    </mitre>
+    <group>erp_exfiltration,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_IA.5,</group>
+  </rule>
+
+  <!-- =======================================================================
+       10. Mass Exfiltration, Post-Escalation Impact & RPC Enumeration (119320-119323)
+       ======================================================================= -->
+
+  <!-- 119320: Repeated bulk data exports from the same source IP (mass data harvesting) -->
+  <rule id="119320" level="14" frequency="5" timeframe="300">
+    <if_matched_group>erp_exfiltration</if_matched_group>
+    <same_field>erp.srcip</same_field>
+    <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
+    <description>CRITICAL: Mass ERP data harvesting - multiple bulk exports from $(erp.srcip) within 5 minutes</description>
+    <mitre>
+      <id>T1530</id>
+      <id>T1005</id>
+    </mitre>
+    <group>erp_mass_exfiltration,gdpr_IV_32.2,nist_800_53_AC.4,</group>
+  </rule>
+
+  <!-- 119321: Destructive, financial, script, or exfil action from same IP immediately after admin privilege grant -->
+  <rule id="119321" level="14" timeframe="600">
+    <if_sid>119235,119236,119239,119240,119250,119251,119254,119255</if_sid>
+    <if_matched_sid>119226</if_matched_sid>
+    <same_field>erp.srcip</same_field>
+    <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
+    <description>CRITICAL: Post-privilege-escalation ERP impact - $(erp.action) from $(erp.srcip) within 10 minutes of privileged role grant</description>
+    <mitre>
+      <id>T1098</id>
+      <id>T1565.001</id>
+    </mitre>
+    <group>privilege_escalation,erp_kill_chain,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_AC.6,</group>
+  </rule>
+
+  <!-- 119322: External Odoo XML-RPC / JSON-RPC API call (baseline for scraping burst) -->
+  <rule id="119322" level="4">
+    <if_sid>119206,119288</if_sid>
+    <field name="erp.url" type="pcre2">(?i)^(?:/xmlrpc/2/(?:common|object)|/jsonrpc)(?:\?|$)</field>
+    <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
+    <description>Odoo external RPC endpoint accessed ($(erp.http_method) $(erp.url)) from $(erp.srcip)</description>
+    <group>erp_rpc,</group>
+  </rule>
+
+  <!-- 119323: High-volume Odoo XML-RPC / JSON-RPC enumeration or scraping burst -->
+  <rule id="119323" level="10" frequency="12" timeframe="60">
+    <if_matched_sid>119322</if_matched_sid>
+    <same_field>erp.srcip</same_field>
+    <description>HIGH: Automated Odoo RPC enumeration / API scraping burst from $(erp.srcip)</description>
+    <mitre>
+      <id>T1087</id>
+      <id>T1530</id>
+    </mitre>
+    <group>erp_rpc,erp_exfiltration,pci_dss_11.4,nist_800_53_SC.5,</group>
   </rule>
 
   <!-- =======================================================================

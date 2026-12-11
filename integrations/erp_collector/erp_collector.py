@@ -140,6 +140,7 @@ DEFAULT_FIELD_PATHS: Dict[str, List[str]] = {
     "currency": ["erp.currency", "currency", "currency_code"],
     "reason": ["erp.reason", "reason", "message", "msg", "detail", "error", "subject", "description"],
     "correlation_id": ["erp.correlation_id", "correlation_id", "request_id", "trace_id"],
+    "filename": ["erp.filename", "filename", "file_name", "attachment_name", "datas_fname"],
 }
 
 # Vendor-specific default action synonyms -> canonical alrasedah.erp.v1 actions
@@ -195,6 +196,7 @@ CANONICAL_ERP_KEYS = {
     "currency",
     "reason",
     "correlation_id",
+    "filename",
     "extra",
 }
 
@@ -202,23 +204,23 @@ CANONICAL_ERP_KEYS = {
 def infer_category(action: str, entity: str) -> str:
     a = action.lower()
     e = entity.lower()
-    if any(k in a for k in ("login", "logout", "mfa", "totp", "2fa", "password", "token", "api_key")):
+    if any(k in a for k in ("login", "logout", "mfa", "totp", "2fa", "password", "token", "api_key", "impersonat", "sudo_login")):
         return "authentication"
-    if any(k in a for k in ("role", "privilege", "permission", "user_created", "user_deleted", "user_disabled")):
+    if any(k in a for k in ("role", "privilege", "permission", "user_created", "user_deleted", "user_disabled", "sso_", "oauth_", "ldap_")):
         return "iam"
     if "access_denied" in a:
         return "authorization"
     if any(k in a for k in ("db_", "database")):
         return "database"
-    if any(k in a for k in ("audit_", "module_", "script_", "cron_", "webhook_modified", "config_", "debug_")):
+    if any(k in a for k in ("audit_", "module_", "script_", "cron_", "webhook_modified", "webhook_url", "config_", "debug_", "smtp_", "integration_")):
         return "configuration"
-    if any(k in a for k in ("bank", "iban", "invoice", "payment", "journal", "wire", "disbursement")) or any(
-        k in e for k in ("bank", "invoice", "account.move", "payment", "journal")
+    if any(k in a for k in ("bank", "iban", "invoice", "payment", "journal", "wire", "disbursement", "zatca", "tax_", "sod_", "self_approval", "approval_bypass", "credit_note", "writeoff", "price_override", "closed_period", "fiscal_lock", "backdated", "vendor_created", "supplier_created")) or any(
+        k in e for k in ("bank", "invoice", "account.move", "payment", "journal", "account.tax", "l10n_sa")
     ):
         return "financial"
-    if any(k in a for k in ("payroll", "salary", "hr_")) or any(k in e for k in ("payslip", "salary", "payroll")):
+    if any(k in a for k in ("payroll", "salary", "hr_", "employee_created")) or any(k in e for k in ("payslip", "salary", "payroll", "hr.employee")):
         return "hr_payroll"
-    if any(k in a for k in ("export", "bulk_delete", "mass_delete")):
+    if any(k in a for k in ("export", "bulk_delete", "mass_delete", "file_uploaded")):
         return "data_access"
     if any(k in a for k in ("webhook", "api_", "sql_error", "admin_endpoint")):
         return "api"
@@ -231,6 +233,10 @@ def normalize_odoo_action(raw_action: str, entity: str, payload: Dict[str, Any])
     ent = entity.lower().strip()
     if ent == "res.partner.bank" and act in ("create", "write", "update", "unlink"):
         return "vendor_bank_update"
+    if ent in ("l10n_sa_edi.certificate", "l10n_sa.edi", "account.edi.format") and act in ("create", "write", "update", "unlink"):
+        return "zatca_config_changed"
+    if ent == "account.tax" and act in ("create", "write", "update", "unlink"):
+        return "tax_config_modified"
     if ent in ("account.move", "account.payment"):
         if act in ("unlink", "delete"):
             return "invoice_delete" if ent == "account.move" else "payment_delete"
@@ -238,8 +244,18 @@ def normalize_odoo_action(raw_action: str, entity: str, payload: Dict[str, Any])
             return "invoice_modify" if ent == "account.move" else "payment_modify"
     if ent in ("hr.payslip", "hr.contract") and act in ("create", "write", "unlink"):
         return "payroll_modify"
+    if ent == "hr.employee" and act == "create":
+        return "employee_created"
+    if ent == "res.partner" and act == "create":
+        return "vendor_created"
     if ent in ("ir.actions.server", "ir.cron", "base.automation") and act in ("create", "write", "unlink"):
         return "script_modified" if ent != "ir.cron" else "cron_modified"
+    if ent in ("auth.oauth.provider", "res.company.ldap", "auth_saml.provider") and act in ("create", "write", "unlink"):
+        return "sso_config_modified"
+    if ent == "ir.mail_server" and act in ("create", "write", "unlink"):
+        return "smtp_config_modified"
+    if ent == "ir.attachment" and act in ("create", "write"):
+        return "file_uploaded"
     if ent in ("ir.model.access", "ir.rule") and act in ("create", "write", "unlink"):
         return "permission_modified"
     if ent == "res.groups" and act in ("write", "update"):
@@ -276,6 +292,18 @@ def normalize_erpnext_action(raw_action: str, entity: str, payload: Dict[str, An
         return "bulk_export"
     if ent == "bank account" and act in ("create", "update", "write", "on_update", "after_insert"):
         return "vendor_bank_update"
+    if ent in ("social login key", "ldap settings", "oauth provider settings"):
+        return "sso_config_modified"
+    if ent in ("email account", "email domain"):
+        return "smtp_config_modified"
+    if ent == "file" and act in ("create", "after_insert", "update", "on_update"):
+        return "file_uploaded"
+    if ent == "supplier" and act in ("create", "after_insert"):
+        return "vendor_created"
+    if ent == "employee" and act in ("create", "after_insert"):
+        return "employee_created"
+    if ent in ("period closing voucher", "accounts settings") and act in ("create", "update", "on_update", "on_cancel"):
+        return "closed_period_modified"
     if ent in ("sales invoice", "purchase invoice", "journal entry", "payment entry"):
         if act in ("delete", "on_trash", "cancel", "on_cancel"):
             return "invoice_delete" if "invoice" in ent else "journal_modify"
@@ -411,6 +439,7 @@ def normalize_event(
         "currency",
         "reason",
         "correlation_id",
+        "filename",
     ):
         if extracted.get(optional_key):
             erp_obj[optional_key] = extracted[optional_key]

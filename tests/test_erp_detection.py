@@ -118,6 +118,7 @@ class WazuhSimulator:
                 if_matched_sid = int(rel.findtext("if_matched_sid")) if rel.findtext("if_matched_sid") else None
                 if_matched_group = (rel.findtext("if_matched_group") or "").strip() or None
                 same_field = (rel.findtext("same_field") or "").strip() or None
+                different_field = (rel.findtext("different_field") or "").strip() or None
                 decoded_as = (rel.findtext("decoded_as") or "").strip() or None
                 url_pat = (rel.findtext("url") or "").strip() or None
                 id_pat = (rel.findtext("id") or "").strip() or None
@@ -141,6 +142,7 @@ class WazuhSimulator:
                     "if_matched_sid": if_matched_sid,
                     "if_matched_group": if_matched_group,
                     "same_field": same_field,
+                    "different_field": different_field,
                     "decoded_as": decoded_as,
                     "url_pat": url_pat,
                     "id_pat": id_pat,
@@ -245,7 +247,10 @@ class WazuhSimulator:
         if rule["if_matched_sid"] or rule["if_matched_group"]:
             needed = (rule["frequency"] - 1) if rule["frequency"] else 1
             same_f = rule["same_field"]
+            diff_f = rule["different_field"]
             cur_same_val = fields.get(same_f, "") if same_f else None
+            cur_diff_val = fields.get(diff_f, "") if diff_f else None
+            seen_diff = set()
             count = 0
             for prev_id, prev_groups, prev_fields in self.history:
                 if rule["if_matched_sid"] and prev_id != rule["if_matched_sid"]:
@@ -255,6 +260,11 @@ class WazuhSimulator:
                 if same_f:
                     if not cur_same_val or prev_fields.get(same_f) != cur_same_val:
                         continue
+                if diff_f:
+                    pv = prev_fields.get(diff_f, "")
+                    if not cur_diff_val or not pv or pv == cur_diff_val or pv in seen_diff:
+                        continue
+                    seen_diff.add(pv)
                 count += 1
             if count < needed:
                 return False
@@ -303,45 +313,55 @@ class WazuhSimulator:
                 break
 
         # Step 3: evaluate standalone frequency correlation rules (if_matched_* with no if_sid)
-        # Only triggers when the current event itself matched the source sid/group.
+        # Sorted by level descending (matching Wazuh 4.x) and only triggered when current event matches source.
         if final_rule and final_rule["level"] > 0:
             cur_id = final_rule["id"]
             cur_groups = list(final_rule["groups"])
             self.history.append((cur_id, cur_groups, dict(fields)))
-            for r in self.rules:
-                if r["id"] in matched_ids or r["if_sids"]:
-                    continue
+            corr_candidates = [
+                (i, r)
+                for i, r in enumerate(self.rules)
+                if r["id"] not in matched_ids and not r["if_sids"] and (r["if_matched_sid"] or r["if_matched_group"])
+            ]
+            corr_candidates.sort(key=self._child_sort_key)
+            for _, r in corr_candidates:
                 if r["if_matched_sid"] and cur_id != r["if_matched_sid"]:
                     continue
                 if r["if_matched_group"] and r["if_matched_group"] not in cur_groups:
                     continue
-                if r["if_matched_sid"] or r["if_matched_group"]:
-                    needed = r["frequency"] or 1
-                    same_f = r["same_field"]
-                    cur_same_val = fields.get(same_f, "") if same_f else None
-                    field_ok = True
-                    for fc in r["fields"]:
-                        val = fields.get(fc["name"], "")
-                        if fc["negate"]:
-                            if val != "" and re.search(fc["pattern"], val):
-                                field_ok = False
-                        elif not re.search(fc["pattern"], val):
+                needed = r["frequency"] or 1
+                same_f = r["same_field"]
+                diff_f = r["different_field"]
+                cur_same_val = fields.get(same_f, "") if same_f else None
+                field_ok = True
+                for fc in r["fields"]:
+                    val = fields.get(fc["name"], "")
+                    if fc["negate"]:
+                        if val != "" and re.search(fc["pattern"], val):
                             field_ok = False
-                    if not field_ok:
+                    elif not re.search(fc["pattern"], val):
+                        field_ok = False
+                if not field_ok:
+                    continue
+                seen_diff = set()
+                count = 0
+                for prev_id, prev_groups, prev_fields in self.history:
+                    if r["if_matched_sid"] and prev_id != r["if_matched_sid"]:
                         continue
-                    count = 0
-                    for prev_id, prev_groups, prev_fields in self.history:
-                        if r["if_matched_sid"] and prev_id != r["if_matched_sid"]:
+                    if r["if_matched_group"] and r["if_matched_group"] not in prev_groups:
+                        continue
+                    if same_f and (not cur_same_val or prev_fields.get(same_f) != cur_same_val):
+                        continue
+                    if diff_f:
+                        pv = prev_fields.get(diff_f, "")
+                        if not pv or pv in seen_diff:
                             continue
-                        if r["if_matched_group"] and r["if_matched_group"] not in prev_groups:
-                            continue
-                        if same_f and (not cur_same_val or prev_fields.get(same_f) != cur_same_val):
-                            continue
-                        count += 1
-                    if count >= needed:
-                        final_rule = r
-                        self.history.append((r["id"], list(r["groups"]), dict(fields)))
-                        break
+                        seen_diff.add(pv)
+                    count += 1
+                if count >= needed:
+                    final_rule = r
+                    self.history.append((r["id"], list(r["groups"]), dict(fields)))
+                    break
 
         return decoder_name, fields, final_rule
 
@@ -393,11 +413,11 @@ class TestXMLIntegrity(unittest.TestCase):
 
         sim = WazuhSimulator(DECODERS_XML, RULES_XML)
         erp_ids = set(sim.rules_by_id.keys())
-        self.assertGreaterEqual(len(erp_ids), 40)
+        self.assertGreaterEqual(len(erp_ids), 60)
 
         active_groups = set()
         for r in sim.rules:
-            self.assertTrue(119200 <= r["id"] <= 119299, f"Rule ID {r['id']} outside 119200-119299")
+            self.assertTrue(119200 <= r["id"] <= 119349, f"Rule ID {r['id']} outside 119200-119349")
             if r["level"] >= 1:
                 active_groups.update(r["groups"])
             for fc in r["fields"]:
@@ -668,6 +688,122 @@ class TestERPDecodersAndRules(unittest.TestCase):
             "erp-kv",
             119210,  # stays at level-0 base, no false positive!
         )
+
+    def test_advanced_fraud_ato_rce_and_killchain_use_cases(self) -> None:
+        def canon(erp: Dict[str, Any]) -> str:
+            return "erp-audit: " + json.dumps(
+                {"schema": "alrasedah.erp.v1", "srcip": erp.get("srcip", ""), "srcuser": erp.get("user", ""), "erp": erp}
+            )
+
+        # 1. ZATCA / Tax tampering (119290) & SoD self-approval (119291) & Closed period (119296)
+        self.assertRule(
+            canon({"vendor": "odoo", "action": "zatca_config_changed", "user": "tax_admin", "srcip": "10.0.5.1", "entity": "l10n_sa_edi.certificate"}),
+            "erp-audit",
+            119290,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "self_approval", "user": "buyer1", "srcip": "10.0.5.2", "entity": "po", "record_id": "PO-1", "amount": "90000", "currency": "SAR"}),
+            "erp-audit",
+            119291,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "closed_period_modified", "user": "acct1", "srcip": "10.0.5.3", "entity": "fiscal_period", "record_id": "FY25"}),
+            "erp-audit",
+            119296,
+        )
+
+        # 2. 3-Stage BEC Vendor Fraud Chain: Create Vendor (119292) -> Change IBAN (119293) -> Approve Payment (119294)
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "vendor_created", "user": "insider1", "srcip": "10.0.5.44", "entity": "supplier", "record_id": "VND-9099"}),
+            "erp-audit",
+            119292,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "vendor_bank_update", "user": "insider1", "srcip": "10.0.5.44", "entity": "vendor_bank_account", "record_id": "VND-9099"}),
+            "erp-audit",
+            119293,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "payment_approve", "user": "treasury1", "srcip": "10.0.5.50", "entity": "wire", "record_id": "VND-9099", "amount": "250000", "currency": "SAR"}),
+            "erp-audit",
+            119294,
+        )
+
+        # 3. Password spraying across 6 different users from one IP (119300)
+        for i, u in enumerate(["u1@c.sa", "u2@c.sa", "u3@c.sa", "u4@c.sa", "u5@c.sa", "u6@c.sa"]):
+            expected = 119300 if i == 5 else 119224
+            self.assertRule(
+                f"2026-12-11 18:10:0{i},100 12345 INFO prod odoo.addons.base.models.res_users: Login failed for db:prod login:{u} from 198.51.100.201",
+                "erp-odoo",
+                expected,
+            )
+
+        # 4. Concurrent multi-IP login for same user (119301)
+        self.assertRule(
+            "2026-12-11 18:11:01,100 12345 INFO prod odoo.addons.base.models.res_users: Login successful for db:prod login:cfo@corp.sa from 10.0.10.15",
+            "erp-odoo",
+            119222,
+        )
+        self.assertRule(
+            "2026-12-11 18:11:10,100 12345 INFO prod odoo.addons.base.models.res_users: Login successful for db:prod login:cfo@corp.sa from 203.0.113.199",
+            "erp-odoo",
+            119301,
+        )
+
+        # 5. SSO hijack (119303), Impersonation (119302), SSTI payload (119310), Webshell upload (119311)
+        self.assertRule(
+            canon({"vendor": "odoo", "action": "sso_config_modified", "user": "it_admin", "srcip": "10.0.5.8", "entity": "auth.oauth.provider"}),
+            "erp-audit",
+            119303,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "user_impersonated", "user": "support", "target_user": "ceo", "srcip": "10.0.5.9"}),
+            "erp-audit",
+            119302,
+        )
+        self.assertRule(
+            '2026-12-11 18:12:00,100 12345 INFO prod werkzeug: 203.0.113.91 - - [11/Dec/2026 18:12:00] "GET /web/report?q=__class__.__mro__[1].os.system(id) HTTP/1.1" 500 - 2 0.002 0.01',
+            "erp-odoo",
+            119310,
+        )
+        self.assertRule(
+            'erp-kv: vendor=myerp action=file_uploaded user=portal1 src=203.0.113.91 entity=attachment filename=shell.php',
+            "erp-kv",
+            119311,
+        )
+
+        # 6. Post-privilege-escalation impact (119226 -> 119321)
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "role_assigned", "user": "ops", "target_user": "svc", "role": "System Administrator", "srcip": "198.51.100.145"}),
+            "erp-audit",
+            119226,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "script_modified", "user": "svc", "entity": "ir.actions.server", "srcip": "198.51.100.145"}),
+            "erp-audit",
+            119321,
+        )
+
+        # 7. API key mint -> immediate bulk export (119219 -> 119313) & mass harvesting (119320)
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "api_key_created", "user": "sales_ex", "srcip": "198.51.100.160"}),
+            "erp-audit",
+            119219,
+        )
+        self.assertRule(
+            canon({"vendor": "custom_erp", "action": "bulk_export", "user": "sales_ex", "entity": "customers", "srcip": "198.51.100.160"}),
+            "erp-audit",
+            119313,
+        )
+
+        # 8. Odoo external RPC enumeration burst (119322 -> 119323)
+        for i in range(12):
+            expected = 119323 if i == 11 else 119322
+            self.assertRule(
+                '2026-12-11 18:13:00,100 12345 INFO prod werkzeug: 203.0.113.210 - - [11/Dec/2026 18:13:00] "POST /xmlrpc/2/object HTTP/1.1" 200 - 4 0.002 0.009',
+                "erp-odoo",
+                expected,
+            )
 
     def test_negative_non_erp_logs_do_not_match(self) -> None:
         non_erp_samples = [
