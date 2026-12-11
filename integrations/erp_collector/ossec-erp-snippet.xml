@@ -1,0 +1,34 @@
+<!--
+  Wazuh Agent / Manager localfile snippets for ERP monitoring.
+  Add the relevant blocks to /var/ossec/etc/ossec.conf on the host(s)
+  running your ERP server or the AlRasedah ERP collector bridge.
+-->
+
+<!-- 1. AlRasedah ERP Collector Bridge output (prefixed JSON -> decoder: erp-audit) -->
+<localfile>
+  <log_format>syslog</log_format>
+  <location>/var/log/alrasedah/erp-audit.log</location>
+</localfile>
+
+<!-- 2. Native Odoo server log (decoder: erp-odoo) -->
+<localfile>
+  <log_format>syslog</log_format>
+  <location>/var/log/odoo/odoo-server.log</location>
+</localfile>
+
+<!-- 3. Native ERPNext / Frappe logs (decoder: erp-frappe) -->
+<localfile>
+  <log_format>syslog</log_format>
+  <location>/home/frappe/frappe-bench/logs/frappe.log</location>
+</localfile>
+
+<localfile>
+  <log_format>syslog</log_format>
+  <location>/home/frappe/frappe-bench/logs/web.log</location>
+</localfile>
+
+<!-- 4. Raw NDJSON from Dynamics 365 Purview / Oracle Fusion / Custom ERP (decoder: json) -->
+<localfile>
+  <log_format>json</log_format>
+  <location>/var/log/alrasedah/erp-raw.json</location>
+</localfile>

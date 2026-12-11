@@ -1,0 +1,641 @@
+<!--
+  -  AlRasedah ERP Decoders (Wazuh 4.x)
+  -  Deploy: /var/ossec/etc/decoders/0930-erp_decoders.xml  wazuh:wazuh  660
+  -
+  -  Covers seven ERP log tracks:
+  -    1. erp-audit         : Canonical prefixed JSON from webhooks / API collector
+  -                           ("erp-audit: {json}"). Avoids colliding with Wazuh's
+  -                           built-in 0006-json_decoders.xml.
+  -    2. erp-audit-syslog  : Canonical JSON forwarded via rsyslog / syslog-ng with
+  -                           program_name "erp-audit".
+  -    3. erp-odoo          : Native Odoo (v12-v19) server logs (/var/log/odoo/odoo-server.log
+  -                           or syslog-forwarded). Extracts auth, TOTP/API-key, DB ops,
+  -                           module lifecycle, AccessError/SecurityError, SQL errors,
+  -                           and werkzeug HTTP/RPC requests.
+  -    4. erp-frappe        : Native ERPNext / Frappe logs (frappe.log, web.log,
+  -                           worker.error.log, bench logs).
+  -    5. erp-cef           : CEF 0 logs emitted by SAP, Oracle (EBS/Fusion/NetSuite),
+  -                           Microsoft Dynamics 365, or custom ERPs.
+  -    6. erp-sap-sal       : SAP Security Audit Log (SM20 / RSAU) in syslog KV or
+  -                           compact SAL record format.
+  -    7. erp-kv            : Generic key=value format ("erp-kv: ...") for custom-made
+  -                           ERPs or legacy integrations that log plain text.
+  -
+  -  Raw NDJSON events (canonical schema, Dynamics 365 Purview/Dataverse, Oracle
+  -  Fusion/NetSuite JSON) are decoded by Wazuh's built-in json decoder and matched
+  -  directly in rules/0930-erp_rules.xml.
+  -
+  -  Field design:
+  -    All decoders populate dynamic erp.* fields (erp.srcip, erp.user, erp.action, ...)
+  -    so unified correlation rules (<same_field>erp.srcip</same_field>) work across
+  -    both JSON and regex decoders. Regex decoders also populate static srcip/srcuser/
+  -    url/status for Active Response and standard Wazuh dashboards.
+  -
+  -  Sample logs:
+  -    erp-audit: {"schema":"alrasedah.erp.v1","srcip":"203.0.113.50","srcuser":"ahmed@corp.sa","erp":{"vendor":"custom_erp","instance":"erp-prod-01","category":"financial","action":"vendor_bank_update","outcome":"success","severity":"high","srcip":"203.0.113.50","user":"ahmed@corp.sa","entity":"vendor_bank_account","record_id":"VND-1042","amount":"150000.00","currency":"SAR"}}
+  -    2026-08-04 10:43:44,123 12345 INFO alrasedah_prod odoo.addons.base.models.res_users: Login successful for db:alrasedah_prod login:admin from 10.0.10.25
+  -    2026-08-04 10:43:45,456 12345 INFO alrasedah_prod odoo.addons.base.models.res_users: Login failed for db:alrasedah_prod login:admin from 203.0.113.50
+  -    2026-08-04 10:44:01,012 12345 INFO alrasedah_prod werkzeug: 203.0.113.50 - - [04/Aug/2026 10:44:01] "POST /web/session/authenticate HTTP/1.1" 200 - 12 0.005 0.042
+  -    2026-08-04 10:45:10,222 12345 INFO ? odoo.service.db: DROP DATABASE alrasedah_prod
+  -    2026-08-04 10:46:12,345 WARNING frappe erp.corp.sa: Login failed for user finance@corp.sa from 203.0.113.50
+  -    CEF:0|SAP|NetWeaver|7.50|AU2|Logon failed|7|src=203.0.113.50 suser=DDIC cs1=100 cs1Label=Client cs2=SU01 cs2Label=TCode outcome=failure msg=Wrong password
+  -    SAP_SAL: client=100 user=DDIC event=AU2 tcode=SU01 src=203.0.113.50 outcome=failure msg="Logon failed (reason=1)"
+  -    erp-kv: vendor=myerp instance=prod-01 category=financial action=invoice_delete outcome=success user=ahmed src=10.0.5.12 entity=invoice record_id=INV-9921 amount=45000 currency=SAR
+-->
+
+<!-- =========================================================================
+     1. Canonical Prefixed JSON (Direct file log line: "erp-audit: {...}")
+     ========================================================================= -->
+<decoder name="erp-audit">
+  <prematch type="pcre2">^\s*erp-audit:\s*(?=\{)</prematch>
+  <plugin_decoder offset="after_prematch">JSON_Decoder</plugin_decoder>
+</decoder>
+
+<!-- =========================================================================
+     2. Canonical JSON via Syslog (program_name: erp-audit)
+        Syslog header is stripped by Wazuh pre-decoder; JSON starts after parent.
+     ========================================================================= -->
+<decoder name="erp-audit-syslog">
+  <program_name type="pcre2">^erp-audit$</program_name>
+</decoder>
+
+<decoder name="erp-audit-syslog-json">
+  <parent>erp-audit-syslog</parent>
+  <plugin_decoder offset="after_parent">JSON_Decoder</plugin_decoder>
+</decoder>
+
+<!-- =========================================================================
+     3. Odoo Native Server Logs (Odoo v12 - v19, direct file)
+     Format: [YYYY-MM-DD HH:MM:SS,mmm PID ]LEVEL DB LOGGER: MESSAGE
+     Note: Wazuh's pre-decoder (cleanevent.c) strips the leading ISO timestamp
+     and the PID token on bare file lines, passing "INFO db logger: msg".
+     ========================================================================= -->
+<decoder name="erp-odoo">
+  <prematch type="pcre2">^\s*(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?\d+\s+)?(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+\S+\s+(?:odoo|openerp|werkzeug)(?:\.\S*)?:\s</prematch>
+</decoder>
+
+<!-- 3.1 Database management operations (odoo.service.db) - placed BEFORE generic header
+     so erp.database captures the target DB name rather than Odoo's '?' placeholder -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">odoo\.service\.db:\s+(CREATE DATABASE|DROP DATABASE|DUMP DB|RESTORE DB|DUPLICATE DB|RENAME DB):?\s+(\S+)</regex>
+  <order>erp.action, erp.database</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">odoo\.service\.db:\s+(?:exp_)?(create_database|drop|dump|restore|duplicate_database|rename)\b.*?(?:db|database)?[:=\s]+(\S+)</regex>
+  <order>erp.action, erp.database</order>
+</decoder>
+
+<!-- 3.2 Common Odoo header fields -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">^\s*(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?\d+\s+)?(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(\S+)\s+((?:odoo|openerp|werkzeug)(?:\.\S*)?):\s+(.*)$</regex>
+  <order>erp.severity, erp.database, erp.logger, erp.message</order>
+</decoder>
+
+<!-- 3.3 Authentication: Login successful / failed (res_users / auth_*) -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">:\s+Login\s+(successful|failed)\s+for\s+db:(\S+)\s+login:(\S+)\s+from\s+(\S+)</regex>
+  <order>action, erp.database, srcuser, srcip</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">:\s+Login\s+(successful|failed)\s+for\s+db:\S+\s+login:(\S+)\s+from\s+(\S+)</regex>
+  <order>erp.outcome, erp.user, erp.srcip</order>
+</decoder>
+
+<!-- 3.4 Authentication: TOTP / 2FA, API Key, LDAP, OAuth, Bad Password -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">(?i):\s+(?:2FA|TOTP|MFA)\s+.*?(failed|invalid|disabled|enabled|bypass).*?(?:login|user)[:=\s]+(\S+)(?:.*?\sfrom\s+(\S+))?</regex>
+  <order>erp.action, erp.user, erp.srcip</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">(?i):\s+(?:API\s+key|apikey)\s+(created|revoked|deleted|failed|invalid).*?(?:user|login|uid)[:=\s]+(\S+)</regex>
+  <order>erp.action, erp.user</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">:\s+AccessDenied\b.*?(?:login|user)[:=\s]+(\S+)</regex>
+  <order>erp.user</order>
+</decoder>
+
+<!-- 3.5 Module / Addon lifecycle (install, upgrade, uninstall) -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">(?:odoo\.modules\.loading|ir\.module\.module|ir_module):\s+(?:module\s+)?([a-zA-Z0-9_]+):\s+(installing|upgrading|uninstalling|loading|creating or updating)</regex>
+  <order>erp.module, erp.action</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">ir_module:\s+User\s+(\S+)\s+(installed|upgraded|uninstalled)\s+module\s+(\S+)</regex>
+  <order>erp.user, erp.action, erp.module</order>
+</decoder>
+
+<!-- 3.6 AccessError / SecurityError / ORM model access denials -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">(?:AccessError|SecurityError|AccessDenied).*?(?:model|object)\s+['"]?([a-zA-Z0-9_.]+)['"]?.*?(?:operation|action)\s+['"]?(read|write|create|unlink)['"]?</regex>
+  <order>erp.entity, erp.action</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">(?:uid|user)[=:\s]+(\d+|\S+)\s+.*?(?:not allowed to access|AccessError).*?['"]([a-zA-Z0-9_.]+)['"]</regex>
+  <order>erp.user, erp.entity</order>
+</decoder>
+
+<!-- 3.7 Werkzeug HTTP / JSON-RPC / XML-RPC access lines -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">werkzeug:\s+(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+([^\s"]+)\s+HTTP/[^"]+"\s+(\d{3})\s+\S+(?:\s+(\d+)\s+([0-9.]+)\s+([0-9.]+))?</regex>
+  <order>srcip, erp.http_method, url, status, erp.sql_count, erp.sql_time, erp.http_time</order>
+</decoder>
+
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">werkzeug:\s+(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+([^\s"]+)\s+HTTP/[^"]+"\s+(\d{3})</regex>
+  <order>erp.srcip, erp.http_method, erp.url, erp.status</order>
+</decoder>
+
+<!-- 3.8 PostgreSQL / SQL errors inside Odoo -->
+<decoder name="erp-odoo-fields">
+  <parent>erp-odoo</parent>
+  <regex type="pcre2">odoo\.sql_db:\s+(bad query|ProgrammingError|OperationalError|IntegrityError|DataError):\s+(.*)$</regex>
+  <order>erp.action, erp.reason</order>
+</decoder>
+
+<!-- =========================================================================
+     3b. Odoo Logs via Syslog / journald (program_name: odoo / odoo-bin)
+     ========================================================================= -->
+<decoder name="erp-odoo-syslog">
+  <program_name type="pcre2">^(?:odoo|odoo-bin|openerp)$</program_name>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(\S+)\s+((?:odoo|openerp|werkzeug)(?:\.\S*)?):\s+(.*)$</regex>
+  <order>erp.severity, erp.database, erp.logger, erp.message</order>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">:\s+Login\s+(successful|failed)\s+for\s+db:(\S+)\s+login:(\S+)\s+from\s+(\S+)</regex>
+  <order>action, erp.database, srcuser, srcip</order>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">:\s+Login\s+(successful|failed)\s+for\s+db:\S+\s+login:(\S+)\s+from\s+(\S+)</regex>
+  <order>erp.outcome, erp.user, erp.srcip</order>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">odoo\.service\.db:\s+(CREATE DATABASE|DROP DATABASE|DUMP DB|RESTORE DB|DUPLICATE DB|RENAME DB):?\s+(\S+)</regex>
+  <order>erp.action, erp.database</order>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">(?:odoo\.modules\.loading|ir\.module\.module|ir_module):\s+(?:module\s+)?([a-zA-Z0-9_]+):\s+(installing|upgrading|uninstalling|loading|creating or updating)</regex>
+  <order>erp.module, erp.action</order>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">werkzeug:\s+(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+([^\s"]+)\s+HTTP/[^"]+"\s+(\d{3})</regex>
+  <order>erp.srcip, erp.http_method, erp.url, erp.status</order>
+</decoder>
+
+<decoder name="erp-odoo-syslog-fields">
+  <parent>erp-odoo-syslog</parent>
+  <regex type="pcre2">odoo\.sql_db:\s+(bad query|ProgrammingError|OperationalError|IntegrityError|DataError):\s+(.*)$</regex>
+  <order>erp.action, erp.reason</order>
+</decoder>
+
+<!-- =========================================================================
+     4. ERPNext / Frappe Native Logs (frappe.log, web.log, worker.error.log)
+     Note: Wazuh's pre-decoder strips the ISO timestamp and LEVEL token on bare
+     frappe.log lines, passing "frappe site: MESSAGE" to prematch.
+     CLF web.log lines are decoded by stock web-accesslog and matched via
+     rules 119285-119287 in 0930-erp_rules.xml.
+     ========================================================================= -->
+<decoder name="erp-frappe">
+  <prematch type="pcre2">^\s*(?:(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+)?(?:frappe|erpnext)(?:\.\S*)?(?:\s+[a-zA-Z0-9._-]+)?:\s|\S+\s+-\s+-\s+\[[^\]]+\]\s+"(?:GET|POST|PUT|PATCH|DELETE)\s+/api/(?:method/(?:frappe\.|erpnext\.|login|logout)|resource/))</prematch>
+</decoder>
+
+<!-- 4.1 Frappe / ERPNext Python application log header -->
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">^\s*(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+)?((?:frappe|erpnext)(?:\.\S*)?)\s+([a-zA-Z0-9._-]+):\s+(.*)$</regex>
+  <order>erp.logger, erp.site, erp.message</order>
+</decoder>
+
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">^\s*(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+)?((?:frappe|erpnext)(?:\.\S*)?):\s+(.*)$</regex>
+  <order>erp.logger, erp.message</order>
+</decoder>
+
+<!-- 4.2 Frappe authentication events -->
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">(?i)Login\s+(successful|succeeded|failed)\s+(?:for\s+)?(?:user[:=\s]+)?(\S+)(?:\s+from\s+(\S+))?</regex>
+  <order>erp.outcome, srcuser, srcip</order>
+</decoder>
+
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">(?i)Login\s+(?:successful|succeeded|failed)\s+(?:for\s+)?(?:user[:=\s]+)?(\S+)(?:\s+from\s+(\S+))?</regex>
+  <order>erp.user, erp.srcip</order>
+</decoder>
+
+<!-- 4.3 Frappe PermissionError / AuthenticationError / DocType actions -->
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">(PermissionError|AuthenticationError|ValidationError|MandatoryError|DoesNotExistError)(?::\s+(.*))?$</regex>
+  <order>erp.action, erp.reason</order>
+</decoder>
+
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">(?i)\bdoctype[:=\s]+['"]?([A-Za-z0-9 _-]+?)['"]?(?:\s+(?:name|docname|record)[:=\s]+['"]?([^\s'"]+)['"]?)?(?:\s+(?:user|by)[:=\s]+(\S+))?(?=\s|$|,)</regex>
+  <order>erp.entity, erp.record_id, erp.user</order>
+</decoder>
+
+<!-- 4.4 Frappe web/gunicorn API access log (/api/method/..., /api/resource/...) -->
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">^(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(GET|POST|PUT|PATCH|DELETE)\s+([^\s"]+)\s+HTTP/[^"]+"\s+(\d{3})</regex>
+  <order>srcip, erp.http_method, url, status</order>
+</decoder>
+
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">^(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(?:GET|POST|PUT|PATCH|DELETE)\s+(/api/(?:method|resource)/[^\s"?]+)\S*\s+HTTP/[^"]+"\s+(\d{3})</regex>
+  <order>erp.srcip, erp.url, erp.status</order>
+</decoder>
+
+<decoder name="erp-frappe-fields">
+  <parent>erp-frappe</parent>
+  <regex type="pcre2">/api/resource/([^/\s"?]+)(?:/([^\s"?]+))?</regex>
+  <order>erp.entity, erp.record_id</order>
+</decoder>
+
+<!-- =========================================================================
+     5. Enterprise ERP CEF Logs (SAP, Oracle, Dynamics 365, Custom ERP CEF)
+     Format: CEF:0|Vendor|Product|Version|SignatureID|Name|Severity|Extensions
+     ========================================================================= -->
+<decoder name="erp-cef">
+  <prematch type="pcre2">^\s*(?:\x3c\d+\x3e\s*)?CEF:0\|(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP)[^|]*\|</prematch>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">CEF:0\|([^|]+)\|([^|]+)\|([^|]*)\|([^|]+)\|([^|]+)\|([^|]+)\|</regex>
+  <order>erp.vendor, erp.product, erp.version, erp.event_code, erp.action, erp.severity</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)src=(\S+)</regex>
+  <order>srcip</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)src=(\S+)</regex>
+  <order>erp.srcip</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)suser=([^\s]+)</regex>
+  <order>srcuser</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)suser=([^\s]+)</regex>
+  <order>erp.user</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)duser=([^\s]+)</regex>
+  <order>erp.target_user</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)outcome=([^\s]+)</regex>
+  <order>erp.outcome</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)act=([^\s]+)</regex>
+  <order>action</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)cs1=([^\s]+)</regex>
+  <order>erp.client</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)cs2=([^\s]+)</regex>
+  <order>erp.tcode</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)cs3=([^\s]+)</regex>
+  <order>erp.entity</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)request=([^\s]+)</regex>
+  <order>url</order>
+</decoder>
+
+<decoder name="erp-cef-fields">
+  <parent>erp-cef</parent>
+  <regex type="pcre2">(?:\||\s)msg=(.+?)(?=\s+[a-zA-Z0-9_]+=|$)</regex>
+  <order>erp.reason</order>
+</decoder>
+
+<!-- =========================================================================
+     6. SAP Security Audit Log (SAL / SM20 / RSAU)
+     Supports:
+       a) Syslog / forwarder KV format:
+          SAP_SAL: client=100 user=DDIC event=AU2 tcode=SU01 src=203.0.113.50 ...
+       b) Compact fixed/delimited SAL line exported from audit_* files:
+          SAP_SAL|20260804|104344|100|DDIC|AU2|SU01|203.0.113.50|Logon failed
+     ========================================================================= -->
+<decoder name="erp-sap-sal">
+  <prematch type="pcre2">^\s*(?:SAP_SAL|SAP-SAL)[:|\s]</prematch>
+</decoder>
+
+<!-- 6.1 Pipe-delimited SAP SAL export -->
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">^(?:SAP_SAL|SAP-SAL)\|(\d{8}\|\d{6})\|([^|]*)\|([^|]*)\|([A-Z0-9]{3})\|([^|]*)\|([^|]*)\|(.*)$</regex>
+  <order>erp.timestamp, erp.client, erp.user, erp.event_code, erp.tcode, erp.srcip, erp.reason</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">^(?:SAP_SAL|SAP-SAL)\|\d{8}\|\d{6}\|[^|]*\|([^|]*)\|[A-Z0-9]{3}\|[^|]*\|([^|]*)\|</regex>
+  <order>srcuser, srcip</order>
+</decoder>
+
+<!-- 6.2 Key=Value SAP SAL syslog format -->
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\sclient=(\S+)</regex>
+  <order>erp.client</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\suser=(\S+)</regex>
+  <order>srcuser</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\suser=(\S+)</regex>
+  <order>erp.user</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\s(?:event|msgid|code)=([A-Z0-9]{3})</regex>
+  <order>erp.event_code</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\stcode=(\S+)</regex>
+  <order>erp.tcode</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\s(?:src|srcip|terminal)=(\S+)</regex>
+  <order>srcip</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\s(?:src|srcip|terminal)=(\S+)</regex>
+  <order>erp.srcip</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\soutcome=(\S+)</regex>
+  <order>erp.outcome</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\smsg="([^"]*)"</regex>
+  <order>erp.reason</order>
+</decoder>
+
+<decoder name="erp-sap-sal-fields">
+  <parent>erp-sap-sal</parent>
+  <regex type="pcre2">\smsg=([^"\s]\S*)</regex>
+  <order>erp.reason</order>
+</decoder>
+
+<!-- =========================================================================
+     7. Generic Custom ERP Key=Value Logs ("erp-kv: ..." or "erp_audit ...")
+     Allows any bespoke/in-house or legacy ERP to emit structured flat logs
+     without needing JSON serialization.
+     ========================================================================= -->
+<decoder name="erp-kv">
+  <prematch type="pcre2">^\s*(?:erp-kv:|erp_audit\s+)</prematch>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\svendor=(\S+)</regex>
+  <order>erp.vendor</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sinstance=(\S+)</regex>
+  <order>erp.instance</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:db|database)=(\S+)</regex>
+  <order>erp.database</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\scategory=(\S+)</regex>
+  <order>erp.category</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\saction=(\S+)</regex>
+  <order>action</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\saction=(\S+)</regex>
+  <order>erp.action</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\soutcome=(\S+)</regex>
+  <order>erp.outcome</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sseverity=(\S+)</regex>
+  <order>erp.severity</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:user|srcuser)=(\S+)</regex>
+  <order>srcuser</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:user|srcuser)=(\S+)</regex>
+  <order>erp.user</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\starget_user=(\S+)</regex>
+  <order>erp.target_user</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\srole="([^"]*)"</regex>
+  <order>erp.role</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\srole=([^"\s]\S*)</regex>
+  <order>erp.role</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:src|srcip)=(\S+)</regex>
+  <order>srcip</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\s(?:src|srcip)=(\S+)</regex>
+  <order>erp.srcip</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\smodule=(\S+)</regex>
+  <order>erp.module</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sentity=(\S+)</regex>
+  <order>erp.entity</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\srecord_id=(\S+)</regex>
+  <order>erp.record_id</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\samount=([0-9.,-]+)</regex>
+  <order>erp.amount</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\scurrency=([A-Za-z]{3})</regex>
+  <order>erp.currency</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\shttp_method=(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)</regex>
+  <order>erp.http_method</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\surl=(\S+)</regex>
+  <order>url</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\surl=(\S+)</regex>
+  <order>erp.url</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sstatus=(\d+)</regex>
+  <order>status</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sstatus=(\d+)</regex>
+  <order>erp.status</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sreason="([^"]*)"</regex>
+  <order>erp.reason</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\sreason=([^"\s]\S*)</regex>
+  <order>erp.reason</order>
+</decoder>
+
+<decoder name="erp-kv-fields">
+  <parent>erp-kv</parent>
+  <regex type="pcre2">\scorrelation_id=(\S+)</regex>
+  <order>erp.correlation_id</order>
+</decoder>

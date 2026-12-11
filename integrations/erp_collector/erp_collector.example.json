@@ -1,0 +1,135 @@
+{
+  "mode": "both",
+  "poll_interval_seconds": 60,
+  "state_file": "/var/lib/alrasedah/erp_collector_state.json",
+  "output": {
+    "path": "/var/log/alrasedah/erp-audit.log",
+    "format": "prefixed_json"
+  },
+  "webhook": {
+    "bind": "127.0.0.1",
+    "port": 8787,
+    "max_body_bytes": 1048576,
+    "trust_proxy": false,
+    "sources": [
+      {
+        "id": "custom-erp-prod",
+        "vendor": "custom_erp",
+        "instance": "inhouse-erp-prod",
+        "preset": "generic",
+        "auth": {
+          "type": "hmac_sha256",
+          "header": "X-ERP-Signature",
+          "secret": "env:CUSTOM_ERP_WEBHOOK_SECRET"
+        },
+        "field_map": {
+          "timestamp": "event_time",
+          "action": "event_type",
+          "outcome": "result",
+          "severity": "risk_level",
+          "srcip": "request.client_ip",
+          "user": "actor.email",
+          "target_user": "target.email",
+          "role": "target.role",
+          "entity": "resource.type",
+          "record_id": "resource.id",
+          "amount": "financial.amount",
+          "currency": "financial.currency",
+          "reason": "detail"
+        },
+        "action_map": {
+          "bank.iban.changed": "vendor_bank_update",
+          "invoice.deleted": "invoice_delete",
+          "user.role.granted": "role_assigned",
+          "auth.failed": "login_failed",
+          "auth.succeeded": "login_success",
+          "report.bulk_download": "bulk_export"
+        },
+        "extra_fields": [
+          "request.user_agent",
+          "financial.cost_center"
+        ]
+      },
+      {
+        "id": "odoo-automation",
+        "vendor": "odoo",
+        "instance": "odoo-prod-01",
+        "preset": "odoo",
+        "auth": {
+          "type": "bearer",
+          "token": "env:ODOO_WEBHOOK_TOKEN"
+        },
+        "field_map": {
+          "entity": "_model",
+          "record_id": "_id",
+          "action": "_action",
+          "user": "write_uid",
+          "database": "_db"
+        }
+      },
+      {
+        "id": "dynamics365-webhook",
+        "vendor": "dynamics365",
+        "instance": "d365-corp",
+        "preset": "dynamics365",
+        "auth": {
+          "type": "api_key",
+          "header": "X-API-Key",
+          "key": "env:D365_WEBHOOK_API_KEY"
+        }
+      }
+    ]
+  },
+  "poll_sources": [
+    {
+      "id": "odoo-auditlog-poll",
+      "enabled": false,
+      "type": "odoo_jsonrpc",
+      "vendor": "odoo",
+      "instance": "odoo-prod-01",
+      "url": "https://erp.example.com",
+      "database": "alrasedah_prod",
+      "username": "siem_auditor@example.com",
+      "api_key": "env:ODOO_API_KEY",
+      "model": "auditlog.log",
+      "limit": 200
+    },
+    {
+      "id": "erpnext-activity-poll",
+      "enabled": false,
+      "type": "erpnext_rest",
+      "vendor": "erpnext",
+      "instance": "erpnext-prod-01",
+      "url": "https://erpnext.example.com",
+      "doctype": "Activity Log",
+      "auth": {
+        "type": "frappe_token",
+        "api_key": "env:ERPNEXT_API_KEY",
+        "api_secret": "env:ERPNEXT_API_SECRET"
+      },
+      "limit": 200
+    },
+    {
+      "id": "custom-erp-audit-api",
+      "enabled": false,
+      "type": "rest",
+      "vendor": "custom_erp",
+      "instance": "inhouse-erp-prod",
+      "url": "https://api.internal-erp.example.com/v1/audit-events",
+      "items_path": "events",
+      "cursor_field": "id",
+      "since_param": "after_id",
+      "auth": {
+        "type": "bearer",
+        "token": "env:CUSTOM_ERP_API_TOKEN"
+      },
+      "field_map": {
+        "action": "type",
+        "user": "actor.username",
+        "srcip": "actor.ip",
+        "entity": "object.kind",
+        "record_id": "object.id"
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # AlRasedah Wazuh Detection
 
-Sysmon configuration and Wazuh rules for Windows endpoint detection, maintained by Al-Rasedah Technology.
+Sysmon configuration, Wazuh decoders, detection rules, and integrations maintained by Al-Rasedah Technology.
 
 ## Contents
 
@@ -11,6 +11,10 @@ Sysmon configuration and Wazuh rules for Windows endpoint detection, maintained 
 | `rules/0920-windows_auth_correlation_rules.xml` | Successful Windows logon after repeated failures from the same source, escalated for RDP and elevated logons (IDs 119110–119112) |
 | `rules/0415-sophos_central_rules.xml` | Sophos Central (API/JSON) rules, replacing the stock on-prem Sophos ruleset |
 | `decoders/0295-sonicwall_decoders_override.xml` | Full replacement for the stock SonicWall decoder, extracting 37 `sonicwall.*` fields the compiled plugin drops |
+| `decoders/0930-erp_decoders.xml` | Multi-ERP decoders covering Odoo native logs, ERPNext/Frappe, SAP (CEF & SAL), Oracle/Dynamics CEF, canonical webhook/API JSON (`erp-audit`), and generic custom ERP `erp-kv` logs |
+| `rules/0930-erp_rules.xml` | Companion ERP detection rules (IDs 119200–119289): auth & brute-force takeover correlation, privilege escalation, DB/module/script/audit tampering, financial & payroll integrity, and webhook/API abuse |
+| `integrations/erp_collector/` | Zero-dependency Python 3 webhook receiver (HMAC-SHA256 / Bearer / API-Key) & incremental API poller (Generic REST, Odoo JSON-RPC, ERPNext REST) that normalizes any custom ERP into `alrasedah.erp.v1` |
+| `tests/test_erp_detection.py` | Validation & end-to-end test suite for ERP XML decoders, rules, correlation chains, and collector bridge |
 
 ## Sysmon configuration
 
@@ -41,9 +45,23 @@ The Sysmon channel must not be filtered down to a few event IDs, or most of thes
 </localfile>
 ```
 
+## ERP monitoring (Odoo, ERPNext, SAP, Oracle, Dynamics 365 & Custom ERPs)
+
+`decoders/0930-erp_decoders.xml` and `rules/0930-erp_rules.xml` (IDs `119200–119289`) monitor both native ERP server logs and custom-made ERPs via webhooks or APIs:
+
+- **Native logs**: Odoo (`/var/log/odoo/odoo-server.log` or syslog), ERPNext/Frappe (`frappe.log`, `web.log`), SAP Security Audit Log (`SAP_SAL:` / `CEF:0|SAP|...`), Oracle & Dynamics 365 (raw Purview/OCI JSON or CEF).
+- **Custom ERPs (Webhook / REST API / JSON-RPC)**: Deploy `integrations/erp_collector/erp_collector.py` using `integrations/erp_collector/erp_collector.example.json` and `integrations/erp_collector/alrasedah-erp-collector.service`. It verifies HMAC-SHA256 / Bearer / API-Key credentials, maps arbitrary custom ERP JSON payloads via dot-path `field_map` + `action_map` into canonical `alrasedah.erp.v1` events, and writes rotation-safe `erp-audit: {...}` lines for Wazuh (`integrations/erp_collector/ossec-erp-snippet.xml`).
+- **Flat-file fallback**: Legacy/in-house ERPs without JSON support can log single-line `erp-kv: vendor=myerp action=invoice_delete user=ahmed src=10.0.5.12 entity=invoice record_id=INV-9921 amount=45000 currency=SAR` directly to a monitored file.
+
+Run the validation test suite locally before deploying:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
 ## Wazuh rules
 
-Copy rule files to `/var/ossec/etc/rules/` on the manager, then:
+Copy rule files to `/var/ossec/etc/rules/` and decoders to `/var/ossec/etc/decoders/` on the manager, then:
 
 ```
 /var/ossec/bin/wazuh-logtest -t
@@ -60,8 +78,6 @@ The Sophos Central rules and SonicWall decoder replace stock files, so exclude t
   <decoder_exclude>ruleset/decoders/0295-sonicwall_decoders.xml</decoder_exclude>
 </ruleset>
 ```
-
-Copy decoders to `/var/ossec/etc/decoders/`.
 
 ## License
 

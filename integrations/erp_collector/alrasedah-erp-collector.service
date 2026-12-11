@@ -1,0 +1,25 @@
+[Unit]
+Description=AlRasedah ERP Webhook & API Collector for Wazuh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wazuh
+Group=wazuh
+EnvironmentFile=-/etc/alrasedah/erp_collector.env
+ExecStart=/usr/bin/python3 /opt/alrasedah/erp_collector/erp_collector.py -c /etc/alrasedah/erp_collector.json
+Restart=on-failure
+RestartSec=5s
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/alrasedah /var/lib/alrasedah
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
