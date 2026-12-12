@@ -11,6 +11,7 @@
     <if_sid>61612</if_sid>
     <field name="win.eventdata.targetImage" type="pcre2">(?i)\\+lsass\.exe$</field>
     <field name="win.eventdata.sourceImage" type="pcre2">(?i)\\+(rundll32|powershell|pwsh|taskmgr|procdump64|procdump|sqldumper|createdump|rdrleakdiag|werfault)\.exe$</field>
+    <field name="win.eventdata.callTrace" type="pcre2">(?i)\\+(dbghelp|dbgcore|comsvcs)\.dll</field>
     <options>no_full_log</options>
     <description>LSASS memory accessed by dump-capable binary $(win.eventdata.sourceImage) (access $(win.eventdata.grantedAccess)) on $(win.system.computer)</description>
     <mitre><id>T1003.001</id></mitre>
@@ -20,8 +21,8 @@
   <rule id="102301" level="12">
     <if_sid>61612</if_sid>
     <field name="win.eventdata.targetImage" type="pcre2">(?i)\\+lsass\.exe$</field>
-    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1410|1418|1438|143a|1f0fff|1f1fff|1f3fff|1fffff|40)$</field>
-    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)^[a-z]:\\+(windows\\+system32\\+(csrss|wininit|lsm|svchost|services|wbem\\+wmiprvse)\.exe|programdata\\+microsoft\\+windows defender\\+)</field>
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1438|143a|1f0fff|1f1fff|1f3fff|1fffff)$</field>
+    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)^[a-z]:\\+(windows\\+system32\\+(csrss|wininit|lsm|svchost|services|mrt|wbem\\+wmiprvse)\.exe|programdata\\+microsoft\\+windows defender( advanced threat protection)?\\+|program files\\+windows defender( advanced threat protection)?\\+)</field>
     <options>no_full_log</options>
     <description>LSASS opened with credential-dump access mask $(win.eventdata.grantedAccess) by $(win.eventdata.sourceImage) on $(win.system.computer)</description>
     <mitre><id>T1003.001</id></mitre>
@@ -31,7 +32,7 @@
   <rule id="102302" level="10">
     <if_sid>61612</if_sid>
     <field name="win.eventdata.targetImage" type="pcre2">(?i)\\+lsass\.exe$</field>
-    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)^[a-z]:\\+(windows\\+(system32|syswow64)\\+|program files|programdata\\+microsoft\\+windows defender\\+)</field>
+    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)^[a-z]:\\+(windows\\+(system32|syswow64|ccm)\\+|program files|programdata\\+microsoft\\+windows defender( advanced threat protection)?\\+)</field>
     <options>no_full_log</options>
     <description>LSASS accessed by process outside system and program paths: $(win.eventdata.sourceImage) on $(win.system.computer)</description>
     <mitre><id>T1003.001</id></mitre>
@@ -298,6 +299,7 @@
   <rule id="102333" level="12">
     <if_sid>61610</if_sid>
     <field name="win.eventdata.sourceImage" type="pcre2">(?i)\\+(users\\+(public|[^\\]+\\+(appdata|downloads|desktop))|programdata|windows\\+temp|perflogs)\\+</field>
+    <field name="win.eventdata.sourceImage" type="pcre2" negate="yes">(?i)^[a-z]:\\+programdata\\+microsoft\\+windows defender\\+platform\\+[^\\]+\\+msmpeng\.exe$</field>
     <options>no_full_log</options>
     <description>Remote thread injected from user-writable path: $(win.eventdata.sourceImage) into $(win.eventdata.targetImage)</description>
     <mitre><id>T1055</id></mitre>
@@ -322,6 +324,7 @@
   <rule id="102336" level="12">
     <if_sid>61654</if_sid>
     <field name="win.eventdata.targetFilename" type="pcre2">(?i)\\+system32\\+winevt\\+logs\\+.+\.evtx$</field>
+    <field name="win.eventdata.targetFilename" type="pcre2" negate="yes">(?i)\\+archive-[^\\]+\.evtx$</field>
     <options>no_full_log</options>
     <description>Event log file deleted by $(win.eventdata.image): $(win.eventdata.targetFilename)</description>
     <mitre><id>T1070.001</id></mitre>
@@ -340,6 +343,7 @@
     <if_sid>61645, 61646</if_sid>
     <field name="win.eventdata.pipeName" type="pcre2">(?i)^\\+pshost</field>
     <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)\\+(powershell|powershell_ise|pwsh|wsmprovhost)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2" negate="yes">(?i)^[a-z]:\\+(windows\\+system32\\+servermanager\.exe|windows\\+ccm\\+ccmexec\.exe|program files\\+microsoft monitoring agent\\+agent\\+monitoringhost\.exe)$</field>
     <options>no_full_log</options>
     <description>PowerShell runspace hosted by non-PowerShell process (unmanaged PowerShell): $(win.eventdata.image)</description>
     <mitre><id>T1059.001</id></mitre>
@@ -366,7 +370,8 @@
   <rule id="102341" level="10">
     <if_sid>61600</if_sid>
     <field name="win.system.eventID">^29$</field>
-    <field name="win.eventdata.image" type="pcre2">(?i)\\+(certutil|bitsadmin|curl|mshta|regsvr32|rundll32|wmic|cscript|wscript|hh|msbuild|installutil|desktopimgdownldr|expand|extrac32)\.exe$</field>
+    <field name="win.eventdata.image" type="pcre2">(?i)\\+(certutil|bitsadmin|curl|mshta|regsvr32|rundll32|wmic|cscript|wscript|hh|installutil|desktopimgdownldr|expand|extrac32)\.exe$</field>
+    <field name="win.eventdata.targetFilename" type="pcre2" negate="yes">(?i)\\+msi[0-9a-f]{2,8}\.tmp(-\\+|$)|\\+windows\\+system32\\+driverstore\\+</field>
     <options>no_full_log</options>
     <description>Executable written by system utility $(win.eventdata.image): $(win.eventdata.targetFilename)</description>
     <mitre><id>T1105</id></mitre>
@@ -385,8 +390,9 @@
   <rule id="102349" level="14" frequency="2" timeframe="900">
     <if_matched_group>sysmon_cred_access</if_matched_group>
     <same_field>win.system.computer</same_field>
+    <different_field>win.system.eventID</different_field>
     <options>no_full_log</options>
-    <description>Multiple credential-access indicators on $(win.system.computer) within 15 minutes</description>
+    <description>Credential-access indicators from different Sysmon event types on $(win.system.computer) within 15 minutes</description>
     <mitre><id>T1003</id></mitre>
   </rule>
 

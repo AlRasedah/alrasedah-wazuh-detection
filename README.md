@@ -27,6 +27,7 @@ Based on [paolokappa/Sysmon_Config_for_Wazuh](https://github.com/paolokappa/Sysm
 - Removed environment-specific account exclusions from the upstream file
 - Added coverage: LSASS access, comsvcs MiniDump, hive dumping, tunneling and exfiltration tools, RMM tools, AD recon, Kerberos abuse, registry tampering (AMSI, LSA, UAC, COR_PROFILER), raw disk reads, event log deletion
 - Wazuh agent traffic excluded; hashes set to `MD5,SHA256,IMPHASH`
+- False-positive audit (2026-12): over-broad filters tightened, see [docs/sysmon-fp-audit.md](docs/sysmon-fp-audit.md)
 
 Install or update:
 
