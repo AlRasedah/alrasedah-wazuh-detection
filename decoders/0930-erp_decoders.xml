@@ -280,7 +280,7 @@
      vendor or product field names an ERP is accepted and tagged by rule 119324.
      ========================================================================= -->
 <decoder name="erp-cef">
-  <prematch type="pcre2">^\s*(?:\x3c\d+\x3e\s*)?CEF:0\|(?:(?:SAP|NetSuite|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b[^|]*\|[^|]*|Microsoft\b[^|]*\|(?i:(?:Microsoft\s+)?(?:Dynamics|Business\s*Central|Dataverse))[^|]*|Oracle\b[^|]*\|(?i:(?:Oracle\s+)?(?:E-?Business|EBS|Fusion|NetSuite|ERP|JD\s*Edwards|JDE))[^|]*|(?i:[^|]*\b(?:ERP|Enterprise\s+Resource\s+Planning)\b[^|]*\|[^|]*|[^|]*\|[^|]*\b(?:ERP|Enterprise\s+Resource\s+Planning)\b[^|]*))\|</prematch>
+  <prematch type="pcre2">^\s*(?:\x3c\d+\x3e\s*)?CEF:0\|(?i:(?:SAP|NetSuite|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b[^|]*\|[^|]*|Microsoft\b[^|]*\|(?:Microsoft\s+)?(?:Dynamics|Business\s*Central|Dataverse)[^|]*|Oracle\b[^|]*\|(?:Oracle\s+)?(?:E-?Business|EBS|Fusion|NetSuite|ERP|JD\s*Edwards|JDE)[^|]*|[^|]*\b(?:ERP|Enterprise\s+Resource\s+Planning)\b[^|]*\|[^|]*|[^|]*\|[^|]*\b(?:ERP|Enterprise\s+Resource\s+Planning)\b[^|]*)\|</prematch>
 </decoder>
 
 <decoder name="erp-cef-fields">
@@ -303,61 +303,61 @@
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)suser=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)suser=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>srcuser</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)suser=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)suser=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.user</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)duser=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)duser=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.target_user</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)outcome=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)outcome=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.outcome</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)act=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)act=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>action</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)cs1=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)cs1=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.client</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)cs2=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)cs2=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.tcode</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)cs3=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)cs3=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.entity</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)request=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)request=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>url</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)msg=(.+?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)msg=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.reason</order>
 </decoder>
 

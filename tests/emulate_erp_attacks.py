@@ -286,7 +286,7 @@ SCENARIOS: Dict[str, Dict[str, Any]] = {
     },
     "08_ssti_sqli_and_webshell_upload": {
         "title": "ERP SSTI/SQLi Exploitation Payload & Malicious Webshell Attachment Upload",
-        "expected_rules": [119310, 119326, 119314, 119311],
+        "expected_rules": [119310, 119314, 119311],
         "mitre": ["T1190", "T1059", "T1505.003"],
         "build": lambda: [
             (

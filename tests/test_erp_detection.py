@@ -127,7 +127,9 @@ class WazuhSimulator:
                 if_group = (rel.findtext("if_group") or "").strip() or None
                 if_matched_sid = int(rel.findtext("if_matched_sid")) if rel.findtext("if_matched_sid") else None
                 if_matched_group = (rel.findtext("if_matched_group") or "").strip() or None
-                same_field = (rel.findtext("same_field") or "").strip() or None
+                same_field = (rel.findtext("same_field") or "").strip() or (
+                    "srcip" if rel.find("same_source_ip") is not None else None
+                )
                 different_field = (rel.findtext("different_field") or "").strip() or None
                 decoded_as = (rel.findtext("decoded_as") or "").strip() or None
                 url_pat = (rel.findtext("url") or "").strip() or None
@@ -626,10 +628,22 @@ class TestERPDecodersAndRules(unittest.TestCase):
             "web-accesslog",
             119325,
         )
+        # 15 HTTP 5xx responses from the same IP escalate to burst rule 119326
+        for i in range(13):
+            self.assertRule(
+                f'203.0.113.50 - - [04/Aug/2026:10:46:{24 + i:02d} +0000] "POST /api/method/erpnext.accounts.utils.get_balance HTTP/1.1" 500 97',
+                "web-accesslog",
+                119325,
+            )
+        self.assertRule(
+            '203.0.113.50 - - [04/Aug/2026:10:46:38 +0000] "POST /api/method/erpnext.accounts.utils.get_balance HTTP/1.1" 500 97',
+            "web-accesslog",
+            119326,
+        )
         self.assertRule(
             '203.0.113.91 - - [04/Aug/2026:10:46:24 +0000] "GET /api/resource/User?filters=1%20union%20select%20password%20from%20tabAuth HTTP/1.1" 400 512',
             "web-accesslog",
-            119326,
+            119314,
         )
         _, _, plain = self.sim.evaluate('10.0.0.5 - - [04/Aug/2026:10:46:25 +0000] "GET /index.html HTTP/1.1" 200 612')
         self.assertTrue(plain is None or plain.get("stock"), f"Non-ERP access line hit ERP rule {plain}")
@@ -652,19 +666,21 @@ class TestERPDecodersAndRules(unittest.TestCase):
             119276,
         )
 
-        # Other ERP vendors on CEF
-        for vendor, product in (
-            ("Infor", "CloudSuite"), ("Epicor", "Kinetic"), ("Sage", "Sage X3"),
-            ("Workday", "Workday HCM"), ("IFS", "IFS Cloud"), ("Acumatica", "Acumatica Cloud ERP"),
+        # Other ERP vendors on CEF (active auth-failure detection via 119327)
+        for idx, (vendor, product) in enumerate(
+            (
+                ("Infor", "CloudSuite"), ("Epicor", "Kinetic"), ("Sage", "Sage X3"),
+                ("Workday", "Workday HCM"), ("IFS", "IFS Cloud"), ("Acumatica", "Acumatica Cloud ERP"),
+            )
         ):
             f = self.assertRule(
-                f"CEF:0|{vendor}|{product}|1.0|4625|Login failed|5|src=203.0.113.50 suser=fin.user outcome=failure",
+                f"CEF:0|{vendor}|{product}|1.0|4625|Login failed|5|src=203.0.113.{60 + idx} suser=fin.user outcome=failure",
                 "erp-cef",
-                119208,
+                119327,
             )
             self.assertEqual(f["erp.vendor"], vendor)
 
-        # Microsoft / Oracle only on ERP products
+        # Microsoft / Oracle only on ERP products (including case-insensitive vendor names)
         self.assertRule(
             "CEF:0|Microsoft|Dynamics 365 Finance|10.0|RoleAssigned|Role assigned|6|src=10.0.20.5 suser=admin@corp.sa outcome=success",
             "erp-cef",
@@ -673,7 +689,17 @@ class TestERPDecodersAndRules(unittest.TestCase):
         self.assertRule(
             "CEF:0|Oracle|E-Business Suite|12.2|FND_LOGIN|Login|3|src=10.0.20.6 suser=SYSADMIN outcome=success",
             "erp-cef",
-            119208,
+            119215,
+        )
+        self.assertRule(
+            "CEF:0|oracle|Oracle Fusion|24B|FND_LOGIN|Login|3|src=10.0.20.7 suser=finance.user outcome=success",
+            "erp-cef",
+            119328,
+        )
+        self.assertRule(
+            "CEF:0|INFOR|CloudSuite|1.0|4625|Login failed|5|src=203.0.113.70 suser=admin outcome=failure",
+            "erp-cef",
+            119216,
         )
         for line in (
             "CEF:0|Microsoft|Microsoft Windows|10|4625|An account failed to log on|5|src=10.0.0.9 suser=bob",
@@ -684,7 +710,7 @@ class TestERPDecodersAndRules(unittest.TestCase):
             dec, _, _ = self.sim.evaluate(line)
             self.assertIsNone(dec, f"Non-ERP CEF decoded as ERP: {line}")
 
-        # Unlisted vendor that labels itself as ERP is kept and tagged
+        # Unlisted vendor that labels itself as ERP is kept and tagged by 119324
         f = self.assertRule(
             "CEF:0|Acme Corp|Acme ERP|3.1|LOGIN_FAIL|Login failed|5|src=203.0.113.77 suser=j.doe outcome=failure",
             "erp-cef",
@@ -692,7 +718,7 @@ class TestERPDecodersAndRules(unittest.TestCase):
         )
         self.assertEqual(f["erp.vendor"], "Acme Corp")
 
-        # Extension values keep their spaces
+        # Extension values keep their spaces, and empty values do not bleed into the next key
         f = self.assertRule(
             "CEF:0|SAP|S/4HANA|2023|AU2|Logon failed|7|src=203.0.113.50 suser=John Smith cs1=100 cs2=SU01 cs3=Vendor Master Data outcome=failure msg=Wrong password entered request=/sap/bc/gui/sap/its/webgui",
             "erp-cef",
@@ -704,6 +730,16 @@ class TestERPDecodersAndRules(unittest.TestCase):
         self.assertEqual(f["erp.reason"], "Wrong password entered")
         self.assertEqual(f["erp.client"], "100")
         self.assertEqual(f["url"], "/sap/bc/gui/sap/its/webgui")
+
+        f_empty = self.assertRule(
+            "CEF:0|SAP|S/4HANA|2023|AU2|Logon failed|7|src=203.0.113.51 suser= cs1=100 cs2=SU01 outcome=failure",
+            "erp-cef",
+            119273,
+        )
+        self.assertNotIn("erp.user", f_empty)
+        self.assertNotIn("srcuser", f_empty)
+        self.assertEqual(f_empty["erp.client"], "100")
+        self.assertEqual(f_empty["erp.tcode"], "SU01")
 
         # SAP SAL (KV and pipe)
         self.assertRule(
