@@ -97,6 +97,13 @@
     <options>no_full_log</options>
   </rule>
 
+  <rule id="119324" level="3">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2" negate="yes">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <description>CEF event from unrecognized ERP source $(erp.vendor)/$(erp.product): $(erp.action)</description>
+    <group>erp_unknown_vendor,</group>
+  </rule>
+
   <!-- =======================================================================
        1. Authentication & Credential Attacks (119211-119224)
        ======================================================================= -->
@@ -750,7 +757,7 @@
     <group>erp_oracle,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_AU.12,</group>
   </rule>
 
-  <!-- 119285-119287: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
+  <!-- 119285-119287, 119325-119326: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
   <rule id="119285" level="9">
     <if_group>accesslog</if_group>
     <url type="pcre2">(?i)^(?:/web/export/|/api/method/frappe\.desk\.reportview\.export_query|/api/method/frappe\.core\.doctype\.data_export)</url>
@@ -780,6 +787,25 @@
       <id>T1087</id>
     </mitre>
     <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119325" level="5">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)^/(?:api/(?:method|resource)/|web/dataset/|xmlrpc/|jsonrpc)</url>
+    <id>^5</id>
+    <description>ERP web/proxy HTTP $(id) server error on $(url) from $(srcip)</description>
+    <group>erp_http_5xx,</group>
+  </rule>
+
+  <rule id="119326" level="12">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)^/(?:api|web|xmlrpc|jsonrpc|app|desk)\b.*(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__.*__mro__|os\.system\(|subprocess\.|;\s*(?:whoami|id|bash|sh|curl|wget)\b|(?:\x27|%27)(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1)</url>
+    <description>CRITICAL: ERP exploitation payload (SQLi/SSTI/RCE/LFI) in web/proxy request $(url) from $(srcip)</description>
+    <mitre>
+      <id>T1190</id>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,erp_web_attack,pci_dss_6.5.1,pci_dss_11.4,nist_800_53_SI.10,</group>
   </rule>
 
   <!-- =======================================================================
