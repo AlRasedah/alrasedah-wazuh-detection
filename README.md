@@ -11,8 +11,8 @@ Sysmon configuration, Wazuh decoders, detection rules, and integrations maintain
 | `rules/0920-windows_auth_correlation_rules.xml` | Successful Windows logon after repeated failures from the same source, escalated for RDP and elevated logons (IDs 119110–119112) |
 | `rules/0415-sophos_central_rules.xml` | Sophos Central (API/JSON) rules, replacing the stock on-prem Sophos ruleset |
 | `decoders/0295-sonicwall_decoders_override.xml` | Full replacement for the stock SonicWall decoder, extracting 37 `sonicwall.*` fields the compiled plugin drops |
-| `decoders/0930-erp_decoders.xml` | Multi-ERP decoders covering Odoo native/syslog logs, ERPNext/Frappe, SAP (CEF & SAL), Oracle/Dynamics CEF, canonical webhook/API JSON (`erp-audit`), and generic custom ERP `erp-kv` logs |
-| `rules/0930-erp_rules.xml` | Companion ERP detection & correlation rules (IDs 119200–119323): brute-force & takeover, password spraying, concurrent multi-IP login, BEC vendor-fraud chains, ZATCA/tax & SoD tampering, SSTI/SQLi/webshell, mass data harvesting, and post-escalation impact |
+| `decoders/0930-erp_decoders.xml` | Multi-ERP decoders covering Odoo native/syslog logs, ERPNext/Frappe, SAP (CEF & SAL), CEF from Oracle, Dynamics 365, Infor, Epicor, Sage, Workday, IFS, Acumatica and other ERP-labelled sources, canonical webhook/API JSON (`erp-audit`), and generic custom ERP `erp-kv` logs |
+| `rules/0930-erp_rules.xml` | Companion ERP detection & correlation rules (IDs 119200–119328): brute-force & takeover, password spraying, concurrent multi-IP login, BEC vendor-fraud chains, ZATCA/tax & SoD tampering, SSTI/SQLi/webshell, mass data harvesting, and post-escalation impact |
 | `integrations/erp_collector/` | Zero-dependency Python 3 webhook receiver (HMAC-SHA256 / Bearer / API-Key) & incremental API poller (Generic REST, Odoo JSON-RPC, ERPNext REST) that normalizes any custom ERP into `alrasedah.erp.v1` |
 | `tests/test_erp_detection.py` | Validation & end-to-end test suite for ERP XML decoders, rules, correlation chains, and collector bridge |
 | `tests/emulate_erp_attacks.py` | 12-scenario purple-team ERP attack & insider-fraud emulator CLI (verified 31/31 rules on live Wazuh 4.14.9) |
@@ -48,9 +48,9 @@ The Sysmon channel must not be filtered down to a few event IDs, or most of thes
 
 ## ERP monitoring (Odoo, ERPNext, SAP, Oracle, Dynamics 365 & Custom ERPs)
 
-`decoders/0930-erp_decoders.xml` and `rules/0930-erp_rules.xml` (IDs `119200–119323`) monitor both native ERP server logs and custom-made ERPs via webhooks or APIs:
+`decoders/0930-erp_decoders.xml` and `rules/0930-erp_rules.xml` (IDs `119200–119328`) monitor both native ERP server logs and custom-made ERPs via webhooks or APIs:
 
-- **Native logs**: Odoo (`/var/log/odoo/odoo-server.log` or syslog), ERPNext/Frappe (`frappe.log`, `web.log`), SAP Security Audit Log (`SAP_SAL:` / `CEF:0|SAP|...`), Oracle & Dynamics 365 (raw Purview/OCI JSON or CEF).
+- **Native logs**: Odoo (`/var/log/odoo/odoo-server.log` or syslog), ERPNext/Frappe (`frappe.log`; `web.log` access lines go through the stock web-accesslog decoder), SAP Security Audit Log (`SAP_SAL:` / `CEF:0|SAP|...`), Oracle & Dynamics 365 (raw Purview/OCI JSON or CEF), and CEF from Infor, Epicor, Sage, Workday, IFS and Acumatica. CEF from an unlisted ERP is tagged by rule 119324.
 - **Custom ERPs (Webhook / REST API / JSON-RPC)**: Deploy `integrations/erp_collector/erp_collector.py` using `integrations/erp_collector/erp_collector.example.json` and `integrations/erp_collector/alrasedah-erp-collector.service`. It verifies HMAC-SHA256 / Bearer / API-Key credentials, maps arbitrary custom ERP JSON payloads via dot-path `field_map` + `action_map` into canonical `alrasedah.erp.v1` events, and writes rotation-safe `erp-audit: {...}` lines for Wazuh (`integrations/erp_collector/ossec-erp-snippet.xml`).
 - **Flat-file fallback**: Legacy/in-house ERPs without JSON support can log single-line `erp-kv: vendor=myerp action=invoice_delete user=ahmed src=10.0.5.12 entity=invoice record_id=INV-9921 amount=45000 currency=SAR` directly to a monitored file.
 

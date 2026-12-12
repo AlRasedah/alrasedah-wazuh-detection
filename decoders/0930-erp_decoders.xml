@@ -12,10 +12,11 @@
   -                           or syslog-forwarded). Extracts auth, TOTP/API-key, DB ops,
   -                           module lifecycle, AccessError/SecurityError, SQL errors,
   -                           and werkzeug HTTP/RPC requests.
-  -    4. erp-frappe        : Native ERPNext / Frappe logs (frappe.log, web.log,
+  -    4. erp-frappe        : Native ERPNext / Frappe application logs (frappe.log,
   -                           worker.error.log, bench logs).
-  -    5. erp-cef           : CEF 0 logs emitted by SAP, Oracle (EBS/Fusion/NetSuite),
-  -                           Microsoft Dynamics 365, or custom ERPs.
+  -    5. erp-cef           : CEF 0 logs emitted by SAP, Oracle (EBS/Fusion/NetSuite/JDE),
+  -                           Microsoft Dynamics 365, Infor, Epicor, Sage, Workday, IFS,
+  -                           Acumatica, or any other ERP-labelled CEF source.
   -    6. erp-sap-sal       : SAP Security Audit Log (SM20 / RSAU) in syslog KV or
   -                           compact SAL record format.
   -    7. erp-kv            : Generic key=value format ("erp-kv: ...") for custom-made
@@ -223,14 +224,14 @@
 </decoder>
 
 <!-- =========================================================================
-     4. ERPNext / Frappe Native Logs (frappe.log, web.log, worker.error.log)
+     4. ERPNext / Frappe Native Logs (frappe.log, worker.error.log)
      Note: Wazuh's pre-decoder strips the ISO timestamp and LEVEL token on bare
      frappe.log lines, passing "frappe site: MESSAGE" to prematch.
-     CLF web.log lines are decoded by stock web-accesslog and matched via
-     rules 119285-119287 in 0930-erp_rules.xml.
+     CLF web.log / gunicorn access lines are left to the stock web-accesslog
+     decoder (it loads first) and matched by accesslog rules in 0930-erp_rules.xml.
      ========================================================================= -->
 <decoder name="erp-frappe">
-  <prematch type="pcre2">^\s*(?:(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+)?(?:frappe|erpnext)(?:\.\S*)?(?:\s+[a-zA-Z0-9._-]+)?:\s|\S+\s+-\s+-\s+\[[^\]]+\]\s+"(?:GET|POST|PUT|PATCH|DELETE)\s+/api/(?:method/(?:frappe\.|erpnext\.|login|logout)|resource/))</prematch>
+  <prematch type="pcre2">^\s*(?:(?:\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}[,.]\d{3}\s+)?(?:DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+)?(?:frappe|erpnext)(?:\.\S*)?(?:\s+[a-zA-Z0-9._-]+)?:\s</prematch>
 </decoder>
 
 <!-- 4.1 Frappe / ERPNext Python application log header -->
@@ -272,31 +273,14 @@
   <order>erp.entity, erp.record_id, erp.user</order>
 </decoder>
 
-<!-- 4.4 Frappe web/gunicorn API access log (/api/method/..., /api/resource/...) -->
-<decoder name="erp-frappe-fields">
-  <parent>erp-frappe</parent>
-  <regex type="pcre2">^(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(GET|POST|PUT|PATCH|DELETE)\s+([^\s"]+)\s+HTTP/[^"]+"\s+(\d{3})</regex>
-  <order>srcip, erp.http_method, url, status</order>
-</decoder>
-
-<decoder name="erp-frappe-fields">
-  <parent>erp-frappe</parent>
-  <regex type="pcre2">^(\S+)\s+-\s+-\s+\[[^\]]+\]\s+"(?:GET|POST|PUT|PATCH|DELETE)\s+(/api/(?:method|resource)/[^\s"?]+)\S*\s+HTTP/[^"]+"\s+(\d{3})</regex>
-  <order>erp.srcip, erp.url, erp.status</order>
-</decoder>
-
-<decoder name="erp-frappe-fields">
-  <parent>erp-frappe</parent>
-  <regex type="pcre2">/api/resource/([^/\s"?]+)(?:/([^\s"?]+))?</regex>
-  <order>erp.entity, erp.record_id</order>
-</decoder>
-
 <!-- =========================================================================
-     5. Enterprise ERP CEF Logs (SAP, Oracle, Dynamics 365, Custom ERP CEF)
+     5. Enterprise ERP CEF Logs
      Format: CEF:0|Vendor|Product|Version|SignatureID|Name|Severity|Extensions
+     Microsoft and Oracle only match on ERP products. Any other vendor whose
+     vendor or product field names an ERP is accepted and tagged by rule 119324.
      ========================================================================= -->
 <decoder name="erp-cef">
-  <prematch type="pcre2">^\s*(?:\x3c\d+\x3e\s*)?CEF:0\|(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP)[^|]*\|</prematch>
+  <prematch type="pcre2">^\s*(?:\x3c\d+\x3e\s*)?CEF:0\|(?i:(?:SAP|NetSuite|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b[^|]*\|[^|]*|Microsoft\b[^|]*\|(?:Microsoft\s+)?(?:Dynamics|Business\s*Central|Dataverse)[^|]*|Oracle\b[^|]*\|(?:Oracle\s+)?(?:E-?Business|EBS|Fusion|NetSuite|ERP|JD\s*Edwards|JDE)[^|]*|[^|]*\b(?:ERP|Enterprise\s+Resource\s+Planning)\b[^|]*\|[^|]*|[^|]*\|[^|]*\b(?:ERP|Enterprise\s+Resource\s+Planning)\b[^|]*)\|</prematch>
 </decoder>
 
 <decoder name="erp-cef-fields">
@@ -319,61 +303,61 @@
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)suser=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)suser=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>srcuser</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)suser=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)suser=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.user</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)duser=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)duser=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.target_user</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)outcome=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)outcome=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.outcome</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)act=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)act=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>action</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)cs1=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)cs1=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.client</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)cs2=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)cs2=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.tcode</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)cs3=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)cs3=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.entity</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)request=([^\s]+)</regex>
+  <regex type="pcre2">(?:\||\s)request=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>url</order>
 </decoder>
 
 <decoder name="erp-cef-fields">
   <parent>erp-cef</parent>
-  <regex type="pcre2">(?:\||\s)msg=(.+?)(?=\s+[a-zA-Z0-9_]+=|$)</regex>
+  <regex type="pcre2">(?:\||\s)msg=(\S.*?)(?=\s+[A-Za-z0-9_]+=|$)</regex>
   <order>erp.reason</order>
 </decoder>
 

@@ -97,6 +97,13 @@
     <options>no_full_log</options>
   </rule>
 
+  <rule id="119324" level="3">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2" negate="yes">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <description>CEF event from unrecognized ERP source $(erp.vendor)/$(erp.product): $(erp.action)</description>
+    <group>erp_unknown_vendor,</group>
+  </rule>
+
   <!-- =======================================================================
        1. Authentication & Credential Attacks (119211-119224)
        ======================================================================= -->
@@ -121,6 +128,17 @@
     <field name="erp.event_code" type="pcre2">^(?:AU1|AU3)$</field>
     <description>SAP logon succeeded for $(erp.user) from $(erp.srcip) (client $(erp.client), code $(erp.event_code))</description>
     <group>authentication_success,erp_auth_success,pci_dss_10.2.5,nist_800_53_AU.14,</group>
+  </rule>
+
+  <!-- 119328: Generic ERP CEF authentication succeeded (Infor, Epicor, Sage, Workday, IFS, Acumatica, Dynamics, Oracle) -->
+  <rule id="119328" level="3">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <field name="erp.event_code" type="pcre2" negate="yes">^(?:AU1|AU3)$</field>
+    <field name="erp.action" type="pcre2">(?i)(?:log(?:in|on)|auth(?:entication)?|sign[- ]?in)</field>
+    <field name="erp.outcome" type="pcre2">(?i)^success(?:ful|eeded)?$</field>
+    <description>ERP CEF authentication succeeded for $(erp.user) from $(erp.srcip) ($(erp.vendor)/$(erp.product))</description>
+    <group>authentication_success,erp_auth_success,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_AU.14,</group>
   </rule>
 
   <!-- 119212: Failed ERP login (canonical JSON / erp-kv) -->
@@ -155,9 +173,23 @@
     <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
   </rule>
 
+  <!-- 119327: Generic ERP CEF authentication failed (Infor, Epicor, Sage, Workday, IFS, Acumatica, Dynamics, Oracle) -->
+  <rule id="119327" level="5">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <field name="erp.event_code" type="pcre2" negate="yes">^(?:AU2|AU4|AUF|AUG)$</field>
+    <field name="erp.action" type="pcre2">(?i)(?:log(?:in|on)|auth(?:entication)?|sign[- ]?in)</field>
+    <field name="erp.outcome" type="pcre2">(?i)^fail(?:ed|ure)?$</field>
+    <description>ERP CEF authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor)/$(erp.product))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
   <!-- 119216: Failed login against built-in privileged / superadmin ERP account -->
   <rule id="119216" level="9">
-    <if_sid>119212,119224,119273</if_sid>
+    <if_sid>119212,119224,119273,119327</if_sid>
     <field name="erp.user" type="pcre2">(?i)^(?:admin|administrator|root|sap\*|ddic|sysadmin|superuser|odoo|erpadmin)(?:@.*)?$</field>
     <description>ERP authentication failed for privileged account $(erp.user) from $(erp.srcip)</description>
     <mitre>
@@ -195,7 +227,7 @@
 
   <!-- 119214: Successful ERP login after brute force from same IP (defined BEFORE 119215 so it takes precedence) -->
   <rule id="119214" level="14" timeframe="600">
-    <if_sid>119211,119222,119223</if_sid>
+    <if_sid>119211,119222,119223,119328</if_sid>
     <if_matched_group>erp_brute_force</if_matched_group>
     <same_field>erp.srcip</same_field>
     <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
@@ -221,7 +253,7 @@
 
   <!-- 119215: Built-in privileged / superadmin ERP account login -->
   <rule id="119215" level="7">
-    <if_sid>119211,119222,119223</if_sid>
+    <if_sid>119211,119222,119223,119328</if_sid>
     <field name="erp.user" type="pcre2">(?i)^(?:admin|administrator|root|sap\*|ddic|sysadmin|superuser|odoo|erpadmin)(?:@.*)?$</field>
     <description>Privileged ERP account $(erp.user) authenticated from $(erp.srcip)</description>
     <mitre>
@@ -750,7 +782,7 @@
     <group>erp_oracle,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_AU.12,</group>
   </rule>
 
-  <!-- 119285-119287: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
+  <!-- 119285-119287, 119325-119326: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
   <rule id="119285" level="9">
     <if_group>accesslog</if_group>
     <url type="pcre2">(?i)^(?:/web/export/|/api/method/frappe\.desk\.reportview\.export_query|/api/method/frappe\.core\.doctype\.data_export)</url>
@@ -780,6 +812,25 @@
       <id>T1087</id>
     </mitre>
     <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119325" level="5">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)^/(?:api/(?:method|resource)/|web/dataset/|xmlrpc/|jsonrpc)</url>
+    <id>^5</id>
+    <description>ERP web/proxy HTTP $(id) server error on $(url) from $(srcip)</description>
+    <group>erp_http_5xx,</group>
+  </rule>
+
+  <rule id="119326" level="10" frequency="15" timeframe="60">
+    <if_matched_sid>119325</if_matched_sid>
+    <same_source_ip />
+    <description>Burst of ERP web/proxy HTTP 5xx errors from $(srcip) - possible exploitation attempt or DoS</description>
+    <mitre>
+      <id>T1499</id>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,pci_dss_11.4,nist_800_53_SC.5,</group>
   </rule>
 
   <!-- =======================================================================
@@ -882,7 +933,7 @@
 
   <!-- 119301: Concurrent / impossible login - same ERP user authenticated from two different IPs within 2m -->
   <rule id="119301" level="11" timeframe="120">
-    <if_sid>119211,119222,119223</if_sid>
+    <if_sid>119211,119222,119223,119328</if_sid>
     <if_matched_group>erp_auth_success</if_matched_group>
     <same_field>erp.user</same_field>
     <different_field>erp.srcip</different_field>
@@ -936,7 +987,7 @@
 
   <rule id="119314" level="12">
     <if_group>accesslog</if_group>
-    <url type="pcre2">(?i)(?:^/(?:web|api|xmlrpc|jsonrpc)/.*(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__|os\.system|subprocess\.|;\s*(?:whoami|curl|wget)|%27(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1))</url>
+    <url type="pcre2">(?i)^/(?:api|web|xmlrpc|jsonrpc|app|desk)\b.*(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__(?:.*__mro__)?|os\.system\(?|subprocess\.|;\s*(?:whoami|id|bash|sh|curl|wget)\b|(?:\x27|%27)(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1)</url>
     <description>CRITICAL: ERP web/proxy exploitation payload (SQLi/SSTI/RCE/LFI) in $(url) from $(srcip)</description>
     <mitre>
       <id>T1190</id>
