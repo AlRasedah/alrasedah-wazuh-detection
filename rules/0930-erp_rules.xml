@@ -1,7 +1,7 @@
 <!--
   -  AlRasedah ERP Detection Rules (Wazuh 4.x)
   -  Companion rules for decoders/0930-erp_decoders.xml and integrations/erp_collector/
-  -  ID range: 119200-119349
+  -  ID range: 119200-119399
   -  Deploy: /var/ossec/etc/rules/0930-erp_rules.xml  wazuh:wazuh  660
   -
   -  Covers:
@@ -97,6 +97,13 @@
     <options>no_full_log</options>
   </rule>
 
+  <rule id="119324" level="3">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2" negate="yes">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <description>CEF event from unrecognized ERP source $(erp.vendor)/$(erp.product): $(erp.action)</description>
+    <group>erp_unknown_vendor,</group>
+  </rule>
+
   <!-- =======================================================================
        1. Authentication & Credential Attacks (119211-119224)
        ======================================================================= -->
@@ -123,9 +130,60 @@
     <group>authentication_success,erp_auth_success,pci_dss_10.2.5,nist_800_53_AU.14,</group>
   </rule>
 
+  <!-- 119328: Generic ERP CEF authentication succeeded (Infor, Epicor, Sage, Workday, IFS, Acumatica, Dynamics, Oracle) -->
+  <rule id="119328" level="3">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <field name="erp.event_code" type="pcre2" negate="yes">^(?:AU1|AU3)$</field>
+    <field name="erp.action" type="pcre2">(?i)(?:log(?:in|on)|auth(?:entication)?|sign[- ]?in)</field>
+    <field name="erp.outcome" type="pcre2">(?i)^success(?:ful|eeded)?$</field>
+    <description>ERP CEF authentication succeeded for $(erp.user) from $(erp.srcip) ($(erp.vendor)/$(erp.product))</description>
+    <group>authentication_success,erp_auth_success,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_AU.14,</group>
+  </rule>
+
   <!-- 119212: Failed ERP login (canonical JSON / erp-kv) -->
   <rule id="119212" level="5">
-    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <if_sid>119200</if_sid>
+    <field name="erp.action" type="pcre2">^login_failed$</field>
+    <description>ERP authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <rule id="119329" level="5">
+    <if_sid>119201</if_sid>
+    <field name="erp.action" type="pcre2">^login_failed$</field>
+    <description>ERP authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <rule id="119330" level="5">
+    <if_sid>119202</if_sid>
+    <field name="erp.action" type="pcre2">^login_failed$</field>
+    <description>ERP authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <rule id="119331" level="5">
+    <if_sid>119203</if_sid>
+    <field name="erp.action" type="pcre2">^login_failed$</field>
+    <description>ERP authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <rule id="119332" level="5">
+    <if_sid>119210</if_sid>
     <field name="erp.action" type="pcre2">^login_failed$</field>
     <description>ERP authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor))</description>
     <mitre>
@@ -136,7 +194,27 @@
 
   <!-- 119224: Failed ERP login (Odoo / Frappe / SAP native) -->
   <rule id="119224" level="5">
-    <if_sid>119206,119288,119207</if_sid>
+    <if_sid>119206</if_sid>
+    <field name="erp.outcome" type="pcre2">(?i)^failed$</field>
+    <description>ERP native authentication failed for $(erp.user) from $(erp.srcip) (db/site: $(erp.database)$(erp.site))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <rule id="119333" level="5">
+    <if_sid>119288</if_sid>
+    <field name="erp.outcome" type="pcre2">(?i)^failed$</field>
+    <description>ERP native authentication failed for $(erp.user) from $(erp.srcip) (db/site: $(erp.database)$(erp.site))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <rule id="119334" level="5">
+    <if_sid>119207</if_sid>
     <field name="erp.outcome" type="pcre2">(?i)^failed$</field>
     <description>ERP native authentication failed for $(erp.user) from $(erp.srcip) (db/site: $(erp.database)$(erp.site))</description>
     <mitre>
@@ -146,7 +224,7 @@
   </rule>
 
   <rule id="119273" level="5">
-    <if_sid>119208,119209</if_sid>
+    <if_sid>119208</if_sid>
     <field name="erp.event_code" type="pcre2">^(?:AU2|AU4|AUF|AUG)$</field>
     <description>SAP logon failed for $(erp.user) from $(erp.srcip) (client $(erp.client), code $(erp.event_code))</description>
     <mitre>
@@ -155,9 +233,33 @@
     <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
   </rule>
 
+  <rule id="119335" level="5">
+    <if_sid>119209</if_sid>
+    <field name="erp.event_code" type="pcre2">^(?:AU2|AU4|AUF|AUG)$</field>
+    <description>SAP logon failed for $(erp.user) from $(erp.srcip) (client $(erp.client), code $(erp.event_code))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
+  <!-- 119327: Generic ERP CEF authentication failed (Infor, Epicor, Sage, Workday, IFS, Acumatica, Dynamics, Oracle) -->
+  <rule id="119327" level="5">
+    <if_sid>119208</if_sid>
+    <field name="erp.vendor" type="pcre2">(?i)^(?:SAP|Oracle|NetSuite|Microsoft|Odoo|ERPNext|Frappe|ERP|CustomERP|Infor|Epicor|Sage|Workday|IFS|Acumatica)\b</field>
+    <field name="erp.event_code" type="pcre2" negate="yes">^(?:AU2|AU4|AUF|AUG)$</field>
+    <field name="erp.action" type="pcre2">(?i)(?:log(?:in|on)|auth(?:entication)?|sign[- ]?in)</field>
+    <field name="erp.outcome" type="pcre2">(?i)^fail(?:ed|ure)?$</field>
+    <description>ERP CEF authentication failed for $(erp.user) from $(erp.srcip) ($(erp.vendor)/$(erp.product))</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+    <group>authentication_failed,erp_auth_failed,pci_dss_10.2.4,pci_dss_10.2.5,gdpr_IV_35.7.d,nist_800_53_AC.7,</group>
+  </rule>
+
   <!-- 119216: Failed login against built-in privileged / superadmin ERP account -->
   <rule id="119216" level="9">
-    <if_sid>119212,119224,119273</if_sid>
+    <if_sid>119212,119329,119330,119331,119332,119224,119333,119334,119273,119335,119327</if_sid>
     <field name="erp.user" type="pcre2">(?i)^(?:admin|administrator|root|sap\*|ddic|sysadmin|superuser|odoo|erpadmin)(?:@.*)?$</field>
     <description>ERP authentication failed for privileged account $(erp.user) from $(erp.srcip)</description>
     <mitre>
@@ -195,7 +297,7 @@
 
   <!-- 119214: Successful ERP login after brute force from same IP (defined BEFORE 119215 so it takes precedence) -->
   <rule id="119214" level="14" timeframe="600">
-    <if_sid>119211,119222,119223</if_sid>
+    <if_sid>119211,119222,119223,119328</if_sid>
     <if_matched_group>erp_brute_force</if_matched_group>
     <same_field>erp.srcip</same_field>
     <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>
@@ -221,7 +323,7 @@
 
   <!-- 119215: Built-in privileged / superadmin ERP account login -->
   <rule id="119215" level="7">
-    <if_sid>119211,119222,119223</if_sid>
+    <if_sid>119211,119222,119223,119328</if_sid>
     <field name="erp.user" type="pcre2">(?i)^(?:admin|administrator|root|sap\*|ddic|sysadmin|superuser|odoo|erpadmin)(?:@.*)?$</field>
     <description>Privileged ERP account $(erp.user) authenticated from $(erp.srcip)</description>
     <mitre>
@@ -363,7 +465,47 @@
 
   <!-- 119229: ERP access denied / unauthorized model or resource access -->
   <rule id="119229" level="4">
-    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <if_sid>119200</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^access_denied$</field>
+    <description>ERP access denied for $(erp.user) on $(erp.entity) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119336" level="4">
+    <if_sid>119201</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^access_denied$</field>
+    <description>ERP access denied for $(erp.user) on $(erp.entity) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119337" level="4">
+    <if_sid>119202</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^access_denied$</field>
+    <description>ERP access denied for $(erp.user) on $(erp.entity) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119338" level="4">
+    <if_sid>119203</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^access_denied$</field>
+    <description>ERP access denied for $(erp.user) on $(erp.entity) from $(erp.srcip) ($(erp.vendor))</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119339" level="4">
+    <if_sid>119210</if_sid>
     <field name="erp.action" type="pcre2">(?i)^access_denied$</field>
     <description>ERP access denied for $(erp.user) on $(erp.entity) from $(erp.srcip) ($(erp.vendor))</description>
     <mitre>
@@ -373,7 +515,27 @@
   </rule>
 
   <rule id="119231" level="4">
-    <if_sid>119206,119288,119207</if_sid>
+    <if_sid>119206</if_sid>
+    <field name="erp.message" type="pcre2">(?:AccessError|SecurityError|PermissionError|not allowed to access)</field>
+    <description>ERP native access denied for $(erp.user) on $(erp.entity) ($(erp.logger))</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119340" level="4">
+    <if_sid>119288</if_sid>
+    <field name="erp.message" type="pcre2">(?:AccessError|SecurityError|PermissionError|not allowed to access)</field>
+    <description>ERP native access denied for $(erp.user) on $(erp.entity) ($(erp.logger))</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119341" level="4">
+    <if_sid>119207</if_sid>
     <field name="erp.message" type="pcre2">(?:AccessError|SecurityError|PermissionError|not allowed to access)</field>
     <description>ERP native access denied for $(erp.user) on $(erp.entity) ($(erp.logger))</description>
     <mitre>
@@ -383,7 +545,17 @@
   </rule>
 
   <rule id="119232" level="4">
-    <if_sid>119206,119288,119207</if_sid>
+    <if_sid>119206</if_sid>
+    <field name="erp.status" type="pcre2">^403$</field>
+    <description>ERP HTTP 403 Forbidden from $(erp.srcip) on $(erp.url)</description>
+    <mitre>
+      <id>T1087</id>
+    </mitre>
+    <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119342" level="4">
+    <if_sid>119288</if_sid>
     <field name="erp.status" type="pcre2">^403$</field>
     <description>ERP HTTP 403 Forbidden from $(erp.srcip) on $(erp.url)</description>
     <mitre>
@@ -546,7 +718,51 @@
 
   <!-- 119254: Bulk data export / sensitive report download -->
   <rule id="119254" level="10">
-    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <if_sid>119200</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:bulk_export|record_export|report_export|data_export)$</field>
+    <description>ERP data export ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1530</id>
+      <id>T1005</id>
+    </mitre>
+    <group>erp_exfiltration,gdpr_IV_32.2,nist_800_53_AC.4,</group>
+  </rule>
+
+  <rule id="119343" level="10">
+    <if_sid>119201</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:bulk_export|record_export|report_export|data_export)$</field>
+    <description>ERP data export ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1530</id>
+      <id>T1005</id>
+    </mitre>
+    <group>erp_exfiltration,gdpr_IV_32.2,nist_800_53_AC.4,</group>
+  </rule>
+
+  <rule id="119344" level="10">
+    <if_sid>119202</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:bulk_export|record_export|report_export|data_export)$</field>
+    <description>ERP data export ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1530</id>
+      <id>T1005</id>
+    </mitre>
+    <group>erp_exfiltration,gdpr_IV_32.2,nist_800_53_AC.4,</group>
+  </rule>
+
+  <rule id="119345" level="10">
+    <if_sid>119203</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:bulk_export|record_export|report_export|data_export)$</field>
+    <description>ERP data export ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1530</id>
+      <id>T1005</id>
+    </mitre>
+    <group>erp_exfiltration,gdpr_IV_32.2,nist_800_53_AC.4,</group>
+  </rule>
+
+  <rule id="119346" level="10">
+    <if_sid>119210</if_sid>
     <field name="erp.action" type="pcre2">(?i)^(?:bulk_export|record_export|report_export|data_export)$</field>
     <description>ERP data export ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
     <mitre>
@@ -557,7 +773,17 @@
   </rule>
 
   <rule id="119256" level="9">
-    <if_sid>119206,119288,119207</if_sid>
+    <if_sid>119206</if_sid>
+    <field name="erp.url" type="pcre2">(?i)^(?:/web/export/|/api/method/frappe\.desk\.reportview\.export_query|/api/method/frappe\.core\.doctype\.data_export)</field>
+    <description>ERP native bulk export endpoint accessed ($(erp.url)) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1005</id>
+    </mitre>
+    <group>erp_exfiltration,gdpr_IV_32.2,nist_800_53_AC.4,</group>
+  </rule>
+
+  <rule id="119347" level="9">
+    <if_sid>119288</if_sid>
     <field name="erp.url" type="pcre2">(?i)^(?:/web/export/|/api/method/frappe\.desk\.reportview\.export_query|/api/method/frappe\.core\.doctype\.data_export)</field>
     <description>ERP native bulk export endpoint accessed ($(erp.url)) from $(erp.srcip)</description>
     <mitre>
@@ -750,7 +976,7 @@
     <group>erp_oracle,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_AU.12,</group>
   </rule>
 
-  <!-- 119285-119287: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
+  <!-- 119285-119287, 119325-119326: ERPNext / Frappe & Odoo CLF web access logs (decoded by stock web-accesslog) -->
   <rule id="119285" level="9">
     <if_group>accesslog</if_group>
     <url type="pcre2">(?i)^(?:/web/export/|/api/method/frappe\.desk\.reportview\.export_query|/api/method/frappe\.core\.doctype\.data_export)</url>
@@ -780,6 +1006,25 @@
       <id>T1087</id>
     </mitre>
     <group>access_denied,erp_access_denied,pci_dss_10.2.4,nist_800_53_AC.3,</group>
+  </rule>
+
+  <rule id="119325" level="5">
+    <if_group>accesslog</if_group>
+    <url type="pcre2">(?i)^/(?:api/(?:method|resource)/|web/dataset/|xmlrpc/|jsonrpc)</url>
+    <id>^5</id>
+    <description>ERP web/proxy HTTP $(id) server error on $(url) from $(srcip)</description>
+    <group>erp_http_5xx,</group>
+  </rule>
+
+  <rule id="119326" level="10" frequency="15" timeframe="60">
+    <if_matched_sid>119325</if_matched_sid>
+    <same_source_ip />
+    <description>Burst of ERP web/proxy HTTP 5xx errors from $(srcip) - possible exploitation attempt or DoS</description>
+    <mitre>
+      <id>T1499</id>
+      <id>T1190</id>
+    </mitre>
+    <group>attack,pci_dss_11.4,nist_800_53_SC.5,</group>
   </rule>
 
   <!-- =======================================================================
@@ -882,7 +1127,7 @@
 
   <!-- 119301: Concurrent / impossible login - same ERP user authenticated from two different IPs within 2m -->
   <rule id="119301" level="11" timeframe="120">
-    <if_sid>119211,119222,119223</if_sid>
+    <if_sid>119211,119222,119223,119328</if_sid>
     <if_matched_group>erp_auth_success</if_matched_group>
     <same_field>erp.user</same_field>
     <different_field>erp.srcip</different_field>
@@ -936,7 +1181,7 @@
 
   <rule id="119314" level="12">
     <if_group>accesslog</if_group>
-    <url type="pcre2">(?i)(?:^/(?:web|api|xmlrpc|jsonrpc)/.*(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__|os\.system|subprocess\.|;\s*(?:whoami|curl|wget)|%27(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1))</url>
+    <url type="pcre2">(?i)^/(?:api|web|xmlrpc|jsonrpc|app|desk)\b.*(?:union(?:\s|%20|\+)+select|\.\./\.\./|\$\{jndi:|__class__(?:.*__mro__)?|os\.system\(?|subprocess\.|;\s*(?:whoami|id|bash|sh|curl|wget)\b|(?:\x27|%27)(?:\s|%20|\+)*or(?:\s|%20|\+)*1=1)</url>
     <description>CRITICAL: ERP web/proxy exploitation payload (SQLi/SSTI/RCE/LFI) in $(url) from $(srcip)</description>
     <mitre>
       <id>T1190</id>
@@ -960,7 +1205,51 @@
 
   <!-- 119312: Outbound SMTP mail server, webhook URL, or integration destination modified -->
   <rule id="119312" level="11">
-    <if_sid>119200,119201,119202,119203,119210</if_sid>
+    <if_sid>119200</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:smtp_config_modified|integration_modified|webhook_url_changed)$</field>
+    <description>HIGH: ERP outbound integration / SMTP destination modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1567</id>
+      <id>T1098</id>
+    </mitre>
+    <group>erp_exfiltration,pci_dss_10.2.7,nist_800_53_CM.3,</group>
+  </rule>
+
+  <rule id="119348" level="11">
+    <if_sid>119201</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:smtp_config_modified|integration_modified|webhook_url_changed)$</field>
+    <description>HIGH: ERP outbound integration / SMTP destination modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1567</id>
+      <id>T1098</id>
+    </mitre>
+    <group>erp_exfiltration,pci_dss_10.2.7,nist_800_53_CM.3,</group>
+  </rule>
+
+  <rule id="119349" level="11">
+    <if_sid>119202</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:smtp_config_modified|integration_modified|webhook_url_changed)$</field>
+    <description>HIGH: ERP outbound integration / SMTP destination modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1567</id>
+      <id>T1098</id>
+    </mitre>
+    <group>erp_exfiltration,pci_dss_10.2.7,nist_800_53_CM.3,</group>
+  </rule>
+
+  <rule id="119350" level="11">
+    <if_sid>119203</if_sid>
+    <field name="erp.action" type="pcre2">(?i)^(?:smtp_config_modified|integration_modified|webhook_url_changed)$</field>
+    <description>HIGH: ERP outbound integration / SMTP destination modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
+    <mitre>
+      <id>T1567</id>
+      <id>T1098</id>
+    </mitre>
+    <group>erp_exfiltration,pci_dss_10.2.7,nist_800_53_CM.3,</group>
+  </rule>
+
+  <rule id="119351" level="11">
+    <if_sid>119210</if_sid>
     <field name="erp.action" type="pcre2">(?i)^(?:smtp_config_modified|integration_modified|webhook_url_changed)$</field>
     <description>HIGH: ERP outbound integration / SMTP destination modified ($(erp.action) on $(erp.entity)) by $(erp.user) from $(erp.srcip)</description>
     <mitre>
@@ -972,7 +1261,7 @@
 
   <!-- 119313: Bulk export or mass deletion immediately after API key/token creation by same user -->
   <rule id="119313" level="13" timeframe="300">
-    <if_sid>119254,119255</if_sid>
+    <if_sid>119254,119343,119344,119345,119346,119255</if_sid>
     <if_matched_sid>119219</if_matched_sid>
     <same_field>erp.user</same_field>
     <description>CRITICAL: ERP $(erp.action) on $(erp.entity) executed by $(erp.user) within 5 minutes of minting an API key/token</description>
@@ -980,7 +1269,7 @@
       <id>T1098.001</id>
       <id>T1530</id>
     </mitre>
-    <group>erp_exfiltration,pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_IA.5,</group>
+    <group>pci_dss_10.2.5,gdpr_IV_32.2,nist_800_53_IA.5,</group>
   </rule>
 
   <!-- =======================================================================
@@ -1002,7 +1291,7 @@
 
   <!-- 119321: Destructive, financial, script, or exfil action from same IP immediately after admin privilege grant -->
   <rule id="119321" level="14" timeframe="600">
-    <if_sid>119235,119236,119239,119240,119250,119251,119254,119255</if_sid>
+    <if_sid>119235,119236,119239,119240,119250,119251,119254,119343,119344,119345,119346,119255</if_sid>
     <if_matched_sid>119226</if_matched_sid>
     <same_field>erp.srcip</same_field>
     <field name="erp.srcip" type="pcre2" negate="yes">^(-|n/a|::1|127\.0\.0\.1)?$</field>

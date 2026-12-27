@@ -30,6 +30,7 @@ DECODERS_XML = REPO_ROOT / "decoders" / "0930-erp_decoders.xml"
 RULES_XML = REPO_ROOT / "rules" / "0930-erp_rules.xml"
 COLLECTOR_DIR = REPO_ROOT / "integrations" / "erp_collector"
 sys.path.insert(0, str(COLLECTOR_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import erp_collector  # noqa: E402
 
@@ -37,6 +38,16 @@ import erp_collector  # noqa: E402
 # ---------------------------------------------------------------------------
 # Lightweight Wazuh 4.x Decoder + Rule Engine Simulator (for XML verification)
 # ---------------------------------------------------------------------------
+
+# Stand-ins for the stock web-accesslog decoder (0375) and access-log rules (0245),
+# which load before etc/decoders and etc/rules on a real manager.
+STOCK_ACCESSLOG_RE = re.compile(r'^(\S+) \S+ \S+ .*\[\S+ \S\d+\] "(\w+) (\S+) HTTP\S+" (\d+) ')
+STOCK_WEB_RULES: List[Dict[str, Any]] = [
+    {"id": 31100, "level": 0, "if_sids": [], "decoded_as": "web-accesslog", "id_pat": None},
+    {"id": 31101, "level": 5, "if_sids": [31100], "decoded_as": None, "id_pat": "^4"},
+    {"id": 31120, "level": 5, "if_sids": [31100], "decoded_as": None, "id_pat": "^50"},
+    {"id": 31122, "level": 5, "if_sids": [31120], "decoded_as": None, "id_pat": "^500"},
+]
 
 SYSLOG_PREFIX_RE = re.compile(
     r"^(?:<\d+>\s*)?(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\S*)\s+(\S+)\s+([A-Za-z0-9_.-]+)(?:\[\d+\])?:\s+(.*)$"
@@ -117,7 +128,9 @@ class WazuhSimulator:
                 if_group = (rel.findtext("if_group") or "").strip() or None
                 if_matched_sid = int(rel.findtext("if_matched_sid")) if rel.findtext("if_matched_sid") else None
                 if_matched_group = (rel.findtext("if_matched_group") or "").strip() or None
-                same_field = (rel.findtext("same_field") or "").strip() or None
+                same_field = (rel.findtext("same_field") or "").strip() or (
+                    "srcip" if rel.find("same_source_ip") is not None else None
+                )
                 different_field = (rel.findtext("different_field") or "").strip() or None
                 decoded_as = (rel.findtext("decoded_as") or "").strip() or None
                 url_pat = (rel.findtext("url") or "").strip() or None
@@ -152,6 +165,15 @@ class WazuhSimulator:
                 }
                 self.rules.append(rule)
                 self.rules_by_id[rid] = rule
+        for stock in STOCK_WEB_RULES:
+            rule = {
+                "frequency": None, "timeframe": None, "if_group": None, "if_matched_sid": None,
+                "if_matched_group": None, "same_field": None, "different_field": None, "url_pat": None,
+                "fields": [], "groups": ["web", "accesslog"], "description": "stock", "stock": True,
+            }
+            rule.update(stock)
+            self.rules.insert(0, rule)
+            self.rules_by_id[rule["id"]] = rule
 
     def predecode(self, raw_line: str) -> Tuple[str, str]:
         m = SYSLOG_PREFIX_RE.match(raw_line)
@@ -206,6 +228,10 @@ class WazuhSimulator:
                     return "json", flatten_json(parsed)
             except json.JSONDecodeError:
                 pass
+
+        sm = STOCK_ACCESSLOG_RE.match(log_body)
+        if sm:
+            return "web-accesslog", dict(zip(("srcip", "protocol", "url", "id"), sm.groups()))
 
         # Phase 3: Custom prematch-only decoders
         for parent in self.parents:
@@ -287,7 +313,7 @@ class WazuhSimulator:
 
         # Step 1: evaluate base rules (no if_sid, no if_matched_*)
         for r in self.rules:
-            if not r["if_sids"] and not r["if_matched_sid"] and not r["if_matched_group"]:
+            if not r["if_sids"] and not r["if_group"] and not r["if_matched_sid"] and not r["if_matched_group"]:
                 if self._rule_matches(r, decoder_name, fields, matched_ids):
                     matched_ids.add(r["id"])
                     final_rule = r
@@ -299,7 +325,8 @@ class WazuhSimulator:
             candidates = [
                 (i, r)
                 for i, r in enumerate(self.rules)
-                if r["id"] not in matched_ids and current_id in r["if_sids"]
+                if r["id"] not in matched_ids
+                and (current_id in r["if_sids"] or (r["if_group"] and r["if_group"] in final_rule["groups"]))
             ]
             candidates.sort(key=self._child_sort_key)
             advanced = False
@@ -412,18 +439,22 @@ class TestXMLIntegrity(unittest.TestCase):
                 all_ids[rid] = xml_file.name
 
         sim = WazuhSimulator(DECODERS_XML, RULES_XML)
-        erp_ids = set(sim.rules_by_id.keys())
+        erp_ids = {r["id"] for r in sim.rules if not r.get("stock")}
         self.assertGreaterEqual(len(erp_ids), 60)
 
         active_groups = set()
         for r in sim.rules:
-            self.assertTrue(119200 <= r["id"] <= 119349, f"Rule ID {r['id']} outside 119200-119349")
+            if r.get("stock"):
+                continue
+            self.assertTrue(119200 <= r["id"] <= 119399, f"Rule ID {r['id']} outside 119200-119399")
             if r["level"] >= 1:
                 active_groups.update(r["groups"])
             for fc in r["fields"]:
                 re.compile(fc["pattern"])
 
         for r in sim.rules:
+            if r.get("stock"):
+                continue
             for sid in r["if_sids"]:
                 self.assertIn(sid, erp_ids, f"Rule {r['id']} if_sid {sid} missing")
             if r["if_matched_sid"]:
@@ -570,23 +601,53 @@ class TestERPDecodersAndRules(unittest.TestCase):
         self.assertRule(
             "2026-08-04 10:46:12,345 WARNING frappe erp.corp.sa: Login failed for user finance@corp.sa from 203.0.113.50",
             "erp-frappe",
-            119224,
+            119334,
         )
         self.assertRule(
             "2026-08-04 10:46:15,345 ERROR frappe erp.corp.sa: PermissionError: Not permitted to read doctype='Salary Slip' user=intern@corp.sa",
             "erp-frappe",
-            119231,
+            119341,
         )
+        # CLF access lines belong to the stock web-accesslog decoder
         self.assertRule(
             '203.0.113.50 - - [04/Aug/2026:10:46:20 +0000] "POST /api/method/frappe.desk.reportview.export_query HTTP/1.1" 200 45210',
-            "erp-frappe",
-            119256,
+            "web-accesslog",
+            119285,
+        )
+        self.assertRule(
+            '203.0.113.50 - - [04/Aug/2026:10:46:21 +0000] "GET /api/method/frappe.utils.backups.fetch_latest_backups HTTP/1.1" 200 812',
+            "web-accesslog",
+            119286,
         )
         self.assertRule(
             '203.0.113.50 - - [04/Aug/2026:10:46:22 +0000] "DELETE /api/resource/Sales%20Invoice/SINV-001 HTTP/1.1" 403 128',
-            "erp-frappe",
-            119232,
+            "web-accesslog",
+            119287,
         )
+        self.assertRule(
+            '203.0.113.50 - - [04/Aug/2026:10:46:23 +0000] "POST /api/method/erpnext.accounts.utils.get_balance HTTP/1.1" 500 97',
+            "web-accesslog",
+            119325,
+        )
+        # 15 HTTP 5xx responses from the same IP escalate to burst rule 119326
+        for i in range(13):
+            self.assertRule(
+                f'203.0.113.50 - - [04/Aug/2026:10:46:{24 + i:02d} +0000] "POST /api/method/erpnext.accounts.utils.get_balance HTTP/1.1" 500 97',
+                "web-accesslog",
+                119325,
+            )
+        self.assertRule(
+            '203.0.113.50 - - [04/Aug/2026:10:46:38 +0000] "POST /api/method/erpnext.accounts.utils.get_balance HTTP/1.1" 500 97',
+            "web-accesslog",
+            119326,
+        )
+        self.assertRule(
+            '203.0.113.91 - - [04/Aug/2026:10:46:24 +0000] "GET /api/resource/User?filters=1%20union%20select%20password%20from%20tabAuth HTTP/1.1" 400 512',
+            "web-accesslog",
+            119314,
+        )
+        _, _, plain = self.sim.evaluate('10.0.0.5 - - [04/Aug/2026:10:46:25 +0000] "GET /index.html HTTP/1.1" 200 612')
+        self.assertTrue(plain is None or plain.get("stock"), f"Non-ERP access line hit ERP rule {plain}")
 
     def test_sap_oracle_dynamics_and_custom_erp(self) -> None:
         # SAP CEF
@@ -605,6 +666,81 @@ class TestERPDecodersAndRules(unittest.TestCase):
             "erp-cef",
             119276,
         )
+
+        # Other ERP vendors on CEF (active auth-failure detection via 119327)
+        for idx, (vendor, product) in enumerate(
+            (
+                ("Infor", "CloudSuite"), ("Epicor", "Kinetic"), ("Sage", "Sage X3"),
+                ("Workday", "Workday HCM"), ("IFS", "IFS Cloud"), ("Acumatica", "Acumatica Cloud ERP"),
+            )
+        ):
+            f = self.assertRule(
+                f"CEF:0|{vendor}|{product}|1.0|4625|Login failed|5|src=203.0.113.{60 + idx} suser=fin.user outcome=failure",
+                "erp-cef",
+                119327,
+            )
+            self.assertEqual(f["erp.vendor"], vendor)
+
+        # Microsoft / Oracle only on ERP products (including case-insensitive vendor names)
+        self.assertRule(
+            "CEF:0|Microsoft|Dynamics 365 Finance|10.0|RoleAssigned|Role assigned|6|src=10.0.20.5 suser=admin@corp.sa outcome=success",
+            "erp-cef",
+            119208,
+        )
+        self.assertRule(
+            "CEF:0|Oracle|E-Business Suite|12.2|FND_LOGIN|Login|3|src=10.0.20.6 suser=SYSADMIN outcome=success",
+            "erp-cef",
+            119215,
+        )
+        self.assertRule(
+            "CEF:0|oracle|Oracle Fusion|24B|FND_LOGIN|Login|3|src=10.0.20.7 suser=finance.user outcome=success",
+            "erp-cef",
+            119328,
+        )
+        self.assertRule(
+            "CEF:0|INFOR|CloudSuite|1.0|4625|Login failed|5|src=203.0.113.70 suser=admin outcome=failure",
+            "erp-cef",
+            119216,
+        )
+        for line in (
+            "CEF:0|Microsoft|Microsoft Windows|10|4625|An account failed to log on|5|src=10.0.0.9 suser=bob",
+            "CEF:0|Microsoft|Azure AD|1.0|SignIn|Sign-in|3|src=10.0.0.9 suser=bob",
+            "CEF:0|Oracle|Database|19c|LOGON|Logon|3|src=10.0.0.9 suser=SYS",
+            "CEF:0|Fortinet|FortiGate|7.2|0001|traffic|3|src=10.0.0.9 dst=10.0.0.10",
+        ):
+            dec, _, _ = self.sim.evaluate(line)
+            self.assertIsNone(dec, f"Non-ERP CEF decoded as ERP: {line}")
+
+        # Unlisted vendor that labels itself as ERP is kept and tagged by 119324
+        f = self.assertRule(
+            "CEF:0|Acme Corp|Acme ERP|3.1|LOGIN_FAIL|Login failed|5|src=203.0.113.77 suser=j.doe outcome=failure",
+            "erp-cef",
+            119324,
+        )
+        self.assertEqual(f["erp.vendor"], "Acme Corp")
+
+        # Extension values keep their spaces, and empty values do not bleed into the next key
+        f = self.assertRule(
+            "CEF:0|SAP|S/4HANA|2023|AU2|Logon failed|7|src=203.0.113.50 suser=John Smith cs1=100 cs2=SU01 cs3=Vendor Master Data outcome=failure msg=Wrong password entered request=/sap/bc/gui/sap/its/webgui",
+            "erp-cef",
+            119273,
+        )
+        self.assertEqual(f["erp.user"], "John Smith")
+        self.assertEqual(f["srcuser"], "John Smith")
+        self.assertEqual(f["erp.entity"], "Vendor Master Data")
+        self.assertEqual(f["erp.reason"], "Wrong password entered")
+        self.assertEqual(f["erp.client"], "100")
+        self.assertEqual(f["url"], "/sap/bc/gui/sap/its/webgui")
+
+        f_empty = self.assertRule(
+            "CEF:0|SAP|S/4HANA|2023|AU2|Logon failed|7|src=203.0.113.51 suser= cs1=100 cs2=SU01 outcome=failure",
+            "erp-cef",
+            119273,
+        )
+        self.assertNotIn("erp.user", f_empty)
+        self.assertNotIn("srcuser", f_empty)
+        self.assertEqual(f_empty["erp.client"], "100")
+        self.assertEqual(f_empty["erp.tcode"], "SU01")
 
         # SAP SAL (KV and pipe)
         self.assertRule(
@@ -814,10 +950,49 @@ class TestERPDecodersAndRules(unittest.TestCase):
         ]
         for line in non_erp_samples:
             dec, _, rule = self.sim.evaluate(line)
-            if dec == "json":
-                self.assertIsNone(rule, f"Non-ERP JSON falsely matched ERP rule: {line}")
+            if dec in ("json", "web-accesslog"):
+                self.assertTrue(rule is None or rule.get("stock"), f"Non-ERP line falsely matched ERP rule: {line}")
             else:
-                self.assertIsNone(dec, f"Non-ERP line falsely matched ERP decoder {dec}: {line}")
+                self.assertFalse(dec and dec.startswith("erp-"), f"Non-ERP line falsely matched ERP decoder {dec}: {line}")
+                self.assertTrue(rule is None or rule.get("stock"), f"Non-ERP line falsely matched ERP rule: {line}")
+
+
+class TestERPRegressionCases(unittest.TestCase):
+    def test_regression_cases(self) -> None:
+        from erp_regression_cases import CASES
+
+        for name, steps in CASES.items():
+            sim = WazuhSimulator(DECODERS_XML, RULES_XML)
+            for i, (line, want_dec, want_rule) in enumerate(steps):
+                dec, _, rule = sim.evaluate(line)
+                with self.subTest(case=name, step=i):
+                    if want_dec == "!erp":
+                        self.assertFalse(dec and dec.startswith("erp-"), f"{name}: decoded as {dec}")
+                        self.assertTrue(rule is None or rule.get("stock") or not 119200 <= rule["id"] <= 119399, f"{name}: hit {rule and rule['id']}")
+                        continue
+                    if want_dec is not None:
+                        self.assertEqual(dec, want_dec, f"{name} step {i}")
+                    if want_rule is not None:
+                        self.assertEqual(rule and rule["id"], want_rule, f"{name} step {i}")
+
+    def test_frequency_sources_have_one_parent(self) -> None:
+        # analysisd records an event once per tree position of the rule that matched it,
+        # so a source with several if_sid parents is counted several times.
+        sim = WazuhSimulator(DECODERS_XML, RULES_XML)
+        erp = [r for r in sim.rules if not r.get("stock")]
+
+        def positions(r: Dict[str, Any]) -> int:
+            if r["if_sids"]:
+                return sum(positions(sim.rules_by_id[p]) for p in r["if_sids"])
+            return 1
+
+        for corr in erp:
+            if not (corr["frequency"] and corr["if_matched_group"]):
+                continue
+            for src in erp:
+                if src["if_group"] or corr["if_matched_group"] not in src["groups"]:
+                    continue
+                self.assertEqual(positions(src), 1, f"Rule {src['id']} feeds {corr['id']} from more than one parent")
 
 
 class TestERPCollectorEndToEnd(unittest.TestCase):
