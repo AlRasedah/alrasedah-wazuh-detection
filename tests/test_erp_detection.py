@@ -30,6 +30,7 @@ DECODERS_XML = REPO_ROOT / "decoders" / "0930-erp_decoders.xml"
 RULES_XML = REPO_ROOT / "rules" / "0930-erp_rules.xml"
 COLLECTOR_DIR = REPO_ROOT / "integrations" / "erp_collector"
 sys.path.insert(0, str(COLLECTOR_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import erp_collector  # noqa: E402
 
@@ -445,7 +446,7 @@ class TestXMLIntegrity(unittest.TestCase):
         for r in sim.rules:
             if r.get("stock"):
                 continue
-            self.assertTrue(119200 <= r["id"] <= 119349, f"Rule ID {r['id']} outside 119200-119349")
+            self.assertTrue(119200 <= r["id"] <= 119399, f"Rule ID {r['id']} outside 119200-119399")
             if r["level"] >= 1:
                 active_groups.update(r["groups"])
             for fc in r["fields"]:
@@ -600,12 +601,12 @@ class TestERPDecodersAndRules(unittest.TestCase):
         self.assertRule(
             "2026-08-04 10:46:12,345 WARNING frappe erp.corp.sa: Login failed for user finance@corp.sa from 203.0.113.50",
             "erp-frappe",
-            119224,
+            119334,
         )
         self.assertRule(
             "2026-08-04 10:46:15,345 ERROR frappe erp.corp.sa: PermissionError: Not permitted to read doctype='Salary Slip' user=intern@corp.sa",
             "erp-frappe",
-            119231,
+            119341,
         )
         # CLF access lines belong to the stock web-accesslog decoder
         self.assertRule(
@@ -952,7 +953,46 @@ class TestERPDecodersAndRules(unittest.TestCase):
             if dec in ("json", "web-accesslog"):
                 self.assertTrue(rule is None or rule.get("stock"), f"Non-ERP line falsely matched ERP rule: {line}")
             else:
-                self.assertIsNone(dec, f"Non-ERP line falsely matched ERP decoder {dec}: {line}")
+                self.assertFalse(dec and dec.startswith("erp-"), f"Non-ERP line falsely matched ERP decoder {dec}: {line}")
+                self.assertTrue(rule is None or rule.get("stock"), f"Non-ERP line falsely matched ERP rule: {line}")
+
+
+class TestERPRegressionCases(unittest.TestCase):
+    def test_regression_cases(self) -> None:
+        from erp_regression_cases import CASES
+
+        for name, steps in CASES.items():
+            sim = WazuhSimulator(DECODERS_XML, RULES_XML)
+            for i, (line, want_dec, want_rule) in enumerate(steps):
+                dec, _, rule = sim.evaluate(line)
+                with self.subTest(case=name, step=i):
+                    if want_dec == "!erp":
+                        self.assertFalse(dec and dec.startswith("erp-"), f"{name}: decoded as {dec}")
+                        self.assertTrue(rule is None or rule.get("stock") or not 119200 <= rule["id"] <= 119399, f"{name}: hit {rule and rule['id']}")
+                        continue
+                    if want_dec is not None:
+                        self.assertEqual(dec, want_dec, f"{name} step {i}")
+                    if want_rule is not None:
+                        self.assertEqual(rule and rule["id"], want_rule, f"{name} step {i}")
+
+    def test_frequency_sources_have_one_parent(self) -> None:
+        # analysisd records an event once per tree position of the rule that matched it,
+        # so a source with several if_sid parents is counted several times.
+        sim = WazuhSimulator(DECODERS_XML, RULES_XML)
+        erp = [r for r in sim.rules if not r.get("stock")]
+
+        def positions(r: Dict[str, Any]) -> int:
+            if r["if_sids"]:
+                return sum(positions(sim.rules_by_id[p]) for p in r["if_sids"])
+            return 1
+
+        for corr in erp:
+            if not (corr["frequency"] and corr["if_matched_group"]):
+                continue
+            for src in erp:
+                if src["if_group"] or corr["if_matched_group"] not in src["groups"]:
+                    continue
+                self.assertEqual(positions(src), 1, f"Rule {src['id']} feeds {corr['id']} from more than one parent")
 
 
 class TestERPCollectorEndToEnd(unittest.TestCase):
