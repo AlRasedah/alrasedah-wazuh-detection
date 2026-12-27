@@ -1,0 +1,435 @@
+<!--
+  Active Directory rules (domain controllers and CA servers, Security channel)
+  ID range: 119120-119169
+  Parents: Wazuh 4.x built-in Windows rules (0580-win-security_rules.xml, 0610-win-ms_logs_rules.xml)
+-->
+
+<group name="local,windows,active_directory,">
+
+  <!-- Directory object changes: 5136 -->
+
+  <rule id="119120" level="12">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^msDS-KeyCredentialLink$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.subjectUserName" type="pcre2" negate="yes">(?i)(\$$|^msol_)</field>
+    <options>no_full_log</options>
+    <description>Shadow credentials: $(win.eventdata.subjectUserName) added a key credential to $(win.eventdata.objectDN)</description>
+    <mitre><id>T1556</id><id>T1098</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119121" level="12">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^msDS-AllowedToActOnBehalfOfOtherIdentity$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <options>no_full_log</options>
+    <description>Resource-based constrained delegation set on $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1134.001</id><id>T1098</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119122" level="10">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^msDS-AllowedToDelegateTo$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <options>no_full_log</options>
+    <description>Constrained delegation target $(win.eventdata.attributeValue) added to $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1558</id><id>T1098</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119123" level="14">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^nTSecurityDescriptor$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.objectDN" type="pcre2">(?i)^CN=AdminSDHolder,CN=System,</field>
+    <options>no_full_log</options>
+    <description>AdminSDHolder permissions changed by $(win.eventdata.subjectUserName): the ACL is copied to every protected account</description>
+    <mitre><id>T1098</id><id>T1222.001</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119124" level="10">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^nTSecurityDescriptor$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^domainDNS$</field>
+    <options>no_full_log</options>
+    <description>Permissions changed on the domain root $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1222.001</id><id>T1484</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119125" level="13">
+    <if_sid>119124</if_sid>
+    <field name="win.eventdata.attributeValue" type="pcre2">(?i)\(OA;[^)]*;1131f6ad-9c07-11d1-f79f-00c04fc2dcd2;[^)]*;S-1-5-21-[\d-]+\)</field>
+    <options>no_full_log</options>
+    <description>Domain root permissions changed by $(win.eventdata.subjectUserName) and a custom account holds Replicating Directory Changes All (DCSync right)</description>
+    <mitre><id>T1003.006</id><id>T1222.001</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119126" level="10">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^servicePrincipalName$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^user$</field>
+    <field name="win.eventdata.attributeValue" type="pcre2" negate="yes">(?i)^MSSQLSvc/</field>
+    <options>no_full_log</options>
+    <description>SPN $(win.eventdata.attributeValue) added to user $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName) - possible targeted Kerberoasting</description>
+    <mitre><id>T1558.003</id><id>T1098</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119127" level="12">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^(scriptPath|gPCFileSysPath)$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.attributeValue" type="pcre2">^\\\\</field>
+    <field name="win.eventdata.attributeValue" type="pcre2" negate="yes">(?i)^\\+[^\\]+\\+(sysvol|netlogon)(\\|$)</field>
+    <options>no_full_log</options>
+    <description>Logon script or GPO path on $(win.eventdata.objectDN) points outside SYSVOL: $(win.eventdata.attributeValue) (set by $(win.eventdata.subjectUserName))</description>
+    <mitre><id>T1037.003</id><id>T1484.001</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <!-- Group Policy: 5136 on groupPolicyContainer and gPLink -->
+
+  <rule id="119128" level="10">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^groupPolicyContainer$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^versionNumber$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.objectDN" type="pcre2">(?i)^CN=\{(31B2F340-016D-11D2-945F-00C04FB984F9|6AC1786C-016F-11D2-945F-00C04FB984F9)\}</field>
+    <options>no_full_log</options>
+    <description>Default Domain or Default Domain Controllers Policy edited by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1484.001</id></mitre>
+    <group>ad_gpo,</group>
+  </rule>
+
+  <rule id="119129" level="12">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.objectClass" type="pcre2">(?i)^groupPolicyContainer$</field>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^gPC(Machine|User)ExtensionNames$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.attributeValue" type="pcre2">(?i)(AADCED64-746C-4633-A97C-D61349046527|42B5FAAE-6536-11D2-AE5A-0000F87571E3)</field>
+    <options>no_full_log</options>
+    <description>GPO $(win.eventdata.objectDN) now deploys scheduled tasks or scripts (changed by $(win.eventdata.subjectUserName))</description>
+    <mitre><id>T1484.001</id><id>T1053.005</id></mitre>
+    <group>ad_gpo,</group>
+  </rule>
+
+  <rule id="119130" level="10">
+    <if_sid>60229</if_sid>
+    <field name="win.eventdata.attributeLDAPDisplayName" type="pcre2">(?i)^gPLink$</field>
+    <field name="win.eventdata.operationType" type="pcre2">^%%14674$</field>
+    <field name="win.eventdata.objectDN" type="pcre2">(?i)^(OU=Domain Controllers,)?DC=</field>
+    <options>no_full_log</options>
+    <description>GPO links changed on $(win.eventdata.objectDN) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1484.001</id></mitre>
+    <group>ad_gpo,</group>
+  </rule>
+
+  <!-- Accounts and groups -->
+
+  <rule id="119131" level="12">
+    <if_sid>60110</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4738$</field>
+    <field name="win.eventdata.userAccountControl" type="pcre2">%%2096\b</field>
+    <options>no_full_log</options>
+    <description>Kerberos pre-authentication disabled on $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName) - account is now AS-REP roastable</description>
+    <mitre><id>T1558.004</id><id>T1098</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119132" level="12">
+    <if_sid>60110,60121</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4738$|^4742$</field>
+    <field name="win.eventdata.userAccountControl" type="pcre2">%%(2093|2098)\b</field>
+    <field name="win.eventdata.userAccountControl" type="pcre2" negate="yes">%%2088\b</field>
+    <options>no_full_log</options>
+    <description>Kerberos delegation enabled on $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1558</id><id>T1098</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119133" level="13">
+    <if_sid>60103,60104,60113</if_sid>
+    <field name="win.system.eventID" type="pcre2">^476[56]$</field>
+    <options>no_full_log</options>
+    <description>SID history added or attempted on $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1134.005</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119134" level="13">
+    <if_sid>60103,60104</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4794$</field>
+    <options>no_full_log</options>
+    <description>DSRM administrator password set or attempted on $(win.system.computer) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1098</id><id>T1078.002</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119135" level="14">
+    <if_sid>60110</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4781$</field>
+    <field name="win.eventdata.oldTargetUserName" type="pcre2">\$$</field>
+    <field name="win.eventdata.newTargetUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>Computer account $(win.eventdata.oldTargetUserName) renamed to $(win.eventdata.newTargetUserName) without a trailing $ by $(win.eventdata.subjectUserName) - sAMAccountName spoofing (CVE-2021-42278)</description>
+    <mitre><id>T1068</id><id>T1036</id></mitre>
+    <group>ad_privilege_escalation,</group>
+  </rule>
+
+  <rule id="119136" level="10">
+    <if_sid>60121</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4741$</field>
+    <field name="win.eventdata.privilegeList" type="pcre2">SeMachineAccountPrivilege</field>
+    <options>no_full_log</options>
+    <description>Computer account $(win.eventdata.targetUserName) created by $(win.eventdata.subjectUserName) through the machine account quota</description>
+    <mitre><id>T1136.002</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119137" level="12">
+    <if_sid>60103,60104</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4724$</field>
+    <field name="win.eventdata.targetSid" type="pcre2">^S-1-5-21-[\d-]+-50[02]$</field>
+    <field name="win.eventdata.subjectUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>Password reset on built-in account $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName) on $(win.system.computer)</description>
+    <mitre><id>T1098</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119138" level="12">
+    <if_sid>60141,60144,60151</if_sid>
+    <field name="win.eventdata.targetSid" type="pcre2">^S-1-5-21-[\d-]+-52[67]$</field>
+    <options>no_full_log</options>
+    <description>$(win.eventdata.subjectUserName) added a member to $(win.eventdata.targetUserName), which can write key credentials: $(win.eventdata.memberName)</description>
+    <mitre><id>T1098</id></mitre>
+    <group>ad_privilege_escalation,</group>
+  </rule>
+
+  <rule id="119139" level="12">
+    <if_sid>60141,60144,60151</if_sid>
+    <field name="win.eventdata.targetUserName" type="pcre2">(?i)^DnsAdmins$</field>
+    <options>no_full_log</options>
+    <description>$(win.eventdata.subjectUserName) added a member to DnsAdmins: $(win.eventdata.memberName)</description>
+    <mitre><id>T1098</id></mitre>
+    <group>ad_privilege_escalation,</group>
+  </rule>
+
+  <rule id="119140" level="10">
+    <if_sid>60142</if_sid>
+    <field name="win.eventdata.targetSid" type="pcre2">^S-1-5-21-[\d-]+-525$</field>
+    <options>no_full_log</options>
+    <description>$(win.eventdata.subjectUserName) removed $(win.eventdata.memberName) from Protected Users</description>
+    <mitre><id>T1098</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119141" level="12">
+    <if_sid>60121</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4742$</field>
+    <field name="win.eventdata.servicePrincipalNames" type="pcre2">(?i)E3514235-4B06-11D1-AB04-00C04FC2DCD2/</field>
+    <options>no_full_log</options>
+    <description>Directory replication SPN registered on $(win.eventdata.targetUserName) by $(win.eventdata.subjectUserName) - new domain controller or DCShadow</description>
+    <mitre><id>T1207</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119156" level="14">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4662$</field>
+    <field name="win.eventdata.properties" type="pcre2">(?i)(1131f6a[ad]-9c07-11d1-f79f-00c04fc2dcd2|89e95b76-444d-4c62-991a-0facbeda640c)</field>
+    <field name="win.eventdata.subjectUserName" type="pcre2" negate="yes">(?i)(\$$|^msol_)</field>
+    <options>no_full_log</options>
+    <description>DCSync: $(win.eventdata.subjectUserName) used directory replication rights on $(win.system.computer)</description>
+    <mitre><id>T1003.006</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <!-- Kerberos and logons -->
+
+  <rule id="119142" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4768$</field>
+    <field name="win.eventdata.status" type="pcre2">^0x0$</field>
+    <field name="win.eventdata.preAuthType" type="pcre2">^0$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>AS-REP roasting: TGT issued without pre-authentication for $(win.eventdata.targetUserName) to $(win.eventdata.ipAddress)</description>
+    <mitre><id>T1558.004</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119143" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4768$</field>
+    <field name="win.eventdata.status" type="pcre2">^0x0$</field>
+    <field name="win.eventdata.certIssuerName" type="pcre2">\S</field>
+    <field name="win.eventdata.targetSid" type="pcre2">^S-1-5-21-[\d-]+-500$</field>
+    <options>no_full_log</options>
+    <description>Certificate logon (PKINIT) for the built-in administrator $(win.eventdata.targetUserName) from $(win.eventdata.ipAddress), issuer $(win.eventdata.certIssuerName)</description>
+    <mitre><id>T1649</id><id>T1078.002</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119144" level="10">
+    <if_sid>60106,92651</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4624$</field>
+    <field name="win.eventdata.logonType" type="pcre2">^9$</field>
+    <field name="win.eventdata.logonProcessName" type="pcre2">(?i)^seclogo\s*$</field>
+    <options>no_full_log</options>
+    <description>$(win.eventdata.subjectUserName) started a process with alternate network credentials ($(win.eventdata.targetOutboundUserName)) on $(win.system.computer) - runas /netonly or pass-the-hash</description>
+    <mitre><id>T1550.002</id><id>T1134.002</id></mitre>
+    <group>ad_lateral_movement,</group>
+  </rule>
+
+  <rule id="119145" level="12" frequency="8" timeframe="240" ignore="60">
+    <if_matched_sid>60104</if_matched_sid>
+    <same_field>win.system.eventID</same_field>
+    <same_field>win.eventdata.status</same_field>
+    <same_field>win.eventdata.ipAddress</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <field name="win.system.eventID" type="pcre2">^4771$|^4768$</field>
+    <field name="win.eventdata.status" type="pcre2">^0x(6|18)$</field>
+    <field name="win.eventdata.ipAddress" type="pcre2" negate="yes">^(-|::1|127\.0\.0\.1)?$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>Kerberos password spraying or user enumeration from $(win.eventdata.ipAddress) (status $(win.eventdata.status))</description>
+    <mitre><id>T1110.003</id><id>T1087.002</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119146" level="12" frequency="8" timeframe="240" ignore="60">
+    <if_matched_sid>60104</if_matched_sid>
+    <same_field>win.system.eventID</same_field>
+    <same_field>win.eventdata.status</same_field>
+    <same_field>win.eventdata.workstation</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <field name="win.system.eventID" type="pcre2">^4776$</field>
+    <field name="win.eventdata.status" type="pcre2">(?i)^0xc000006[4a]$</field>
+    <field name="win.eventdata.targetUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>NTLM password spraying or user enumeration from workstation $(win.eventdata.workstation) (status $(win.eventdata.status))</description>
+    <mitre><id>T1110.003</id><id>T1087.002</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119147" level="12" frequency="5" timeframe="600" ignore="60">
+    <if_matched_sid>60115</if_matched_sid>
+    <same_field>win.eventdata.targetDomainName</same_field>
+    <different_field>win.eventdata.targetUserName</different_field>
+    <options>no_full_log</options>
+    <description>Several accounts locked out from the same host $(win.eventdata.targetDomainName)</description>
+    <mitre><id>T1110.003</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119157" level="3">
+    <if_sid>60106,92651</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4769$</field>
+    <field name="win.eventdata.ticketEncryptionType" type="pcre2">(?i)^0x(17|18)$</field>
+    <field name="win.eventdata.serviceName" type="pcre2" negate="yes">(?i)(\$$|^krbtgt)</field>
+    <field name="win.eventdata.targetUserName" type="pcre2" negate="yes">\$@</field>
+    <options>no_full_log</options>
+    <description>RC4 service ticket for $(win.eventdata.serviceName) requested by $(win.eventdata.targetUserName)</description>
+    <mitre><id>T1558.003</id></mitre>
+  </rule>
+
+  <rule id="119158" level="12" frequency="6" timeframe="120" ignore="60">
+    <if_matched_sid>119157</if_matched_sid>
+    <same_field>win.eventdata.targetUserName</same_field>
+    <different_field>win.eventdata.serviceName</different_field>
+    <options>no_full_log</options>
+    <description>Kerberoasting: $(win.eventdata.targetUserName) requested RC4 tickets for several service accounts from $(win.eventdata.ipAddress)</description>
+    <mitre><id>T1558.003</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <!-- Audit, trust and domain policy -->
+
+  <rule id="119148" level="12">
+    <if_sid>63103</if_sid>
+    <options>no_full_log</options>
+    <description>Security event log cleared on $(win.system.computer)</description>
+    <mitre><id>T1070.001</id></mitre>
+    <group>ad_defense_evasion,</group>
+  </rule>
+
+  <rule id="119149" level="12">
+    <if_sid>60112</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4719$</field>
+    <field name="win.eventdata.auditPolicyChanges" type="pcre2">(?i)removed</field>
+    <field name="win.eventdata.subjectUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>Auditing turned off for a subcategory on $(win.system.computer) by $(win.eventdata.subjectUserName)</description>
+    <mitre><id>T1562.002</id></mitre>
+    <group>ad_defense_evasion,</group>
+  </rule>
+
+  <rule id="119150" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4706$|^4716$</field>
+    <field name="win.eventdata.subjectUserName" type="pcre2" negate="yes">\$$</field>
+    <options>no_full_log</options>
+    <description>Domain trust created or modified by $(win.eventdata.subjectUserName) on $(win.system.computer)</description>
+    <mitre><id>T1484.002</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+  <rule id="119151" level="8">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4713$|^4739$</field>
+    <options>no_full_log</options>
+    <description>Domain password, lockout or Kerberos policy changed on $(win.system.computer)</description>
+    <mitre><id>T1484</id></mitre>
+    <group>ad_defense_evasion,</group>
+  </rule>
+
+  <!-- Scheduled tasks: 4698 -->
+
+  <rule id="119152" level="12">
+    <if_sid>60228</if_sid>
+    <field name="win.eventdata.taskContent" type="pcre2">(?i)(\s[-/]e(c|n[a-z]*)?\s+["']?[A-Za-z0-9+/=]{40,}|downloadstring|downloadfile|frombase64string|(windows|%windir%|%systemroot%)\\+temp\\+|\\+users\\+public\\+|(mshta|regsvr32|certutil|bitsadmin)(\.exe)?\b[^\r\n]{0,120}https?:)</field>
+    <options>no_full_log</options>
+    <description>Scheduled task $(win.eventdata.taskName) created by $(win.eventdata.subjectUserName) on $(win.system.computer) with a suspicious command</description>
+    <mitre><id>T1053.005</id></mitre>
+    <group>ad_lateral_movement,</group>
+  </rule>
+
+  <!-- AD CS (CA servers) -->
+
+  <rule id="119153" level="12">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^4887$</field>
+    <field name="win.eventdata.attributes" type="pcre2">(?is)san:.*upn=</field>
+    <options>no_full_log</options>
+    <description>Certificate issued with a requester-supplied UPN to $(win.eventdata.requester) (request $(win.eventdata.requestId)) - possible ESC6</description>
+    <mitre><id>T1649</id></mitre>
+    <group>ad_credential_access,</group>
+  </rule>
+
+  <rule id="119154" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^(4882|4885|4890|4896)$</field>
+    <options>no_full_log</options>
+    <description>CA permissions, audit filter, manager settings or database rows changed on $(win.system.computer) (event $(win.system.eventID))</description>
+    <mitre><id>T1649</id><id>T1562</id></mitre>
+    <group>ad_defense_evasion,</group>
+  </rule>
+
+  <rule id="119155" level="10">
+    <if_sid>60103</if_sid>
+    <field name="win.system.eventID" type="pcre2">^(4899|4900)$</field>
+    <options>no_full_log</options>
+    <description>Certificate template $(win.eventdata.templateInternalName) or its permissions changed (event $(win.system.eventID)) - possible ESC4</description>
+    <mitre><id>T1649</id></mitre>
+    <group>ad_persistence,</group>
+  </rule>
+
+</group>
